@@ -18,7 +18,6 @@ import {
   PhoneCall,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Smartphone,
   UserPlus,
 } from 'lucide-react';
@@ -60,10 +59,7 @@ function getPasswordStrength(password: string): {
 const PORTAL_META: Record<
   LoginTab,
   {
-    kicker: string;
-    kickerColor: string;
     title: string;
-    subtitle: string;
     activeTabGradient: string;
     primaryBtnGradient: string;
     shortLabel: string;
@@ -71,10 +67,7 @@ const PORTAL_META: Record<
   }
 > = {
   login: {
-    kicker: 'Member Access',
-    kickerColor: 'text-violet-700',
     title: 'Login to your account',
-    subtitle: 'Enter your Mobile Number or Email ID & Password to access services.',
     activeTabGradient: 'bg-gradient-to-r from-violet-600 via-blue-600 to-indigo-600 text-white shadow-sm shadow-indigo-500/25',
     primaryBtnGradient:
       'bg-gradient-to-r from-violet-600 via-blue-600 to-indigo-600 hover:from-violet-700 hover:via-blue-700 hover:to-indigo-700 shadow-sm shadow-indigo-500/25',
@@ -82,10 +75,7 @@ const PORTAL_META: Record<
     fullLabel: 'Login',
   },
   signup: {
-    kicker: 'New Registration',
-    kickerColor: 'text-cyan-700',
     title: 'Create your account',
-    subtitle: 'Register with First Name, Last Name, Mobile No & Email ID.',
     activeTabGradient: 'bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 text-white shadow-sm shadow-cyan-500/25',
     primaryBtnGradient:
       'bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 hover:from-blue-700 hover:via-cyan-700 hover:to-teal-700 shadow-sm shadow-cyan-500/25',
@@ -93,10 +83,7 @@ const PORTAL_META: Record<
     fullLabel: 'Sign Up',
   },
   staff: {
-    kicker: 'Authorized Counter Staff',
-    kickerColor: 'text-pink-700',
     title: 'Staff Portal',
-    subtitle: 'Use admin-issued Staff ID & Password for attendance, payslips & counter.',
     activeTabGradient: 'bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 text-white shadow-sm shadow-pink-500/25',
     primaryBtnGradient:
       'bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:from-violet-700 hover:via-fuchsia-700 hover:to-pink-700 shadow-sm shadow-pink-500/25',
@@ -104,10 +91,7 @@ const PORTAL_META: Record<
     fullLabel: 'Staff Portal',
   },
   shop: {
-    kicker: 'Owner Control',
-    kickerColor: 'text-orange-700',
     title: 'Admin Portal',
-    subtitle: 'Manage staff IDs, attendance, payroll & billing.',
     activeTabGradient: 'bg-gradient-to-r from-pink-600 via-rose-600 to-orange-500 text-white shadow-sm shadow-orange-500/25',
     primaryBtnGradient:
       'bg-gradient-to-r from-pink-600 via-rose-600 to-orange-500 hover:from-pink-700 hover:via-rose-700 hover:to-orange-600 shadow-sm shadow-orange-500/25',
@@ -127,7 +111,7 @@ interface CreatedAccountSummary {
 
 type ResetStep = 'none' | 'verify' | 'link-sent' | 'reset-form';
 
-export function PortalLoginCard() {
+export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}) {
   const {
     shopAuthSetupRequired,
     staffConfigured,
@@ -808,17 +792,24 @@ export function PortalLoginCard() {
           />
 
           <div className="p-5 sm:p-7">
-            {/* Dynamic Portal Title */}
-            <div>
-              <p className={`text-xs font-bold tracking-wide ${meta.kickerColor}`}>
-                {meta.kicker}
-              </p>
-              <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-slate-950 [text-wrap:balance]">
+            {/* Centered Big Shop Logo & Portal Title */}
+            <div className="flex flex-col items-center text-center">
+              {showLogo && (
+                <div className="relative mb-3.5">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-2 rounded-full bg-gradient-to-tr from-violet-500/35 via-cyan-400/30 to-pink-500/35 blur-lg"
+                  />
+                  <img
+                    src="/assets/aistudio/icon-512_df41b7dd.png"
+                    alt="AM Designs & Online Service Centre Logo"
+                    className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full bg-[#060c1b] object-contain p-1 shadow-xl shadow-indigo-500/30 ring-4 ring-white/90"
+                  />
+                </div>
+              )}
+              <h2 className="font-display text-2xl font-bold tracking-tight text-slate-950 [text-wrap:balance]">
                 {meta.title}
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                {meta.subtitle}
-              </p>
             </div>
 
             {/* 4-Way Sliding Portal Switcher: Login | Sign Up | Staff | Admin */}
@@ -2033,15 +2024,6 @@ export function PortalLoginCard() {
                   transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                   className="mt-5 space-y-4"
                 >
-                  <div className="rounded-xl border border-cyan-200 bg-gradient-to-r from-emerald-50 to-cyan-50 p-3.5 text-xs text-emerald-950">
-                    <p className="font-bold">Admin-Issued Staff Login Only</p>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-emerald-900">
-                      Sign in with the Staff ID &amp; Password sent to your mobile by
-                      Admin to mark attendance, download salary pay slips, and access shop
-                      services.
-                    </p>
-                  </div>
-
                   {shopServerAvailable === false ? (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 space-y-3">
                       <div>
@@ -2112,7 +2094,7 @@ export function PortalLoginCard() {
                           htmlFor="gw-staff-username"
                           className="block text-xs font-semibold text-slate-700"
                         >
-                          Staff ID / Username <span className="text-red-600">*</span>
+                          Staff Username <span className="text-red-600">*</span>
                         </label>
                         <input
                           id="gw-staff-username"
@@ -2120,7 +2102,7 @@ export function PortalLoginCard() {
                           autoComplete="username"
                           value={staffUsername}
                           onChange={(e) => setStaffUsername(e.target.value)}
-                          placeholder="Enter admin-issued staff ID"
+                          placeholder="Enter staff username"
                           className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
                         />
                       </div>
@@ -2186,20 +2168,6 @@ export function PortalLoginCard() {
                   transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                   className="mt-5 space-y-4"
                 >
-                  <div className="rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 to-rose-50/70 p-3.5 text-xs text-slate-800">
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck
-                        className="h-4 w-4 text-rose-700"
-                        aria-hidden="true"
-                      />
-                      <p className="font-bold text-slate-950">Shop Owner Admin Portal</p>
-                    </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                      Issue Staff IDs (auto-messaged to staff mobile), manage attendance
-                      &amp; salary payroll, billing, and cloud sync.
-                    </p>
-                  </div>
-
                   {adminResetStep === 'verify' ? (
                     <div className="space-y-3.5 rounded-2xl border border-rose-200 bg-rose-50/40 p-4">
                       <div className="flex items-center justify-between gap-2">
@@ -2899,8 +2867,16 @@ export function LoginGatewayPage() {
         className="animate-orb-reverse pointer-events-none absolute -right-24 -bottom-24 h-80 w-80 rounded-full bg-cyan-400/20 blur-3xl"
       />
       <div className="relative z-10 mb-6 flex flex-col items-center text-center">
-        <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 via-blue-600 to-pink-600 font-display text-lg font-bold tracking-tight text-white shadow-lg shadow-indigo-500/30 ring-4 ring-white/80">
-          AM
+        <div className="relative">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-2 rounded-full bg-gradient-to-tr from-violet-500/35 via-cyan-400/30 to-pink-500/35 blur-lg"
+          />
+          <img
+            src="/assets/aistudio/icon-512_df41b7dd.png"
+            alt="AM Designs & Online Service Centre Logo"
+            className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full bg-[#060c1b] object-contain p-1 shadow-xl shadow-indigo-500/30 ring-4 ring-white/90"
+          />
         </div>
         <h1 className="font-display mt-3.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl [text-wrap:balance]">
           <span className="bg-gradient-to-r from-blue-800 via-indigo-700 to-rose-700 bg-clip-text text-transparent">
@@ -2917,7 +2893,7 @@ export function LoginGatewayPage() {
       </div>
 
       <main className="w-full max-w-[540px]">
-        <PortalLoginCard />
+        <PortalLoginCard showLogo={false} />
       </main>
 
       <div className="relative z-10 mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-slate-600">

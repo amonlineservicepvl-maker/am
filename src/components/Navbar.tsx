@@ -1,4 +1,4 @@
-import { Briefcase, Lock, LogIn, LogOut, Menu, Phone, X } from 'lucide-react';
+import { Briefcase, Lock, LogOut, Menu, Phone, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
@@ -96,35 +96,18 @@ export function Navbar() {
         className="animate-gradient-flow h-[2.5px] w-full bg-gradient-to-r from-violet-600 via-blue-600 via-cyan-500 via-pink-500 to-orange-500"
       />
       <div className="mx-auto flex h-16 w-full max-w-[1920px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
-        {/* Zone 1 (Left): Mobile Menu Toggle + Brand Wordmark */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 1 (Left): Mobile Menu Toggle */}
+        <div className="flex items-center shrink-0 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-expanded={mobileMenuOpen}
             aria-controls="mobile-nav-drawer"
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-200/80 bg-white/85 text-slate-700 shadow-2xs transition-colors hover:bg-indigo-50 hover:text-indigo-700 lg:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-200/80 bg-white/85 text-slate-700 shadow-2xs transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700"
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
-
-          <a
-            href="#home"
-            className="font-display group inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
-          >
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 via-blue-600 to-pink-500 text-xs font-extrabold text-white shadow-md shadow-indigo-500/25 ring-1 ring-white/40 transition-transform duration-200 group-hover:scale-105">
-              AM
-            </span>
-            <span className="flex flex-col leading-none">
-              <span className="bg-gradient-to-r from-slate-950 via-indigo-950 to-violet-900 bg-clip-text text-transparent">
-                AM Designs
-              </span>
-              <span className="hidden sm:block text-[10px] font-semibold tracking-wide text-slate-500">
-                Punalvasal · Thanjavur
-              </span>
-            </span>
-          </a>
         </div>
 
         {/* Zone 2 (Center): Frosted Pill Navigation */}
@@ -214,31 +197,7 @@ export function Navbar() {
                 <span className="hidden sm:inline">Sign Out</span>
               </motion.button>
             </>
-          ) : (
-            <>
-              <motion.button
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
-                type="button"
-                onClick={() => openLoginModal('login')}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-violet-200/90 bg-violet-50/85 px-3 py-1.5 text-xs sm:text-sm font-semibold text-violet-800 shadow-2xs transition-colors hover:bg-violet-100/85 whitespace-nowrap shrink-0"
-              >
-                <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Login</span>
-              </motion.button>
-              <motion.button
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
-                type="button"
-                onClick={() => openLoginModal('shop')}
-                title="Admin Portal Login"
-                className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:border-pink-300 hover:bg-pink-50/60 whitespace-nowrap shrink-0"
-              >
-                <Lock className="h-3.5 w-3.5 shrink-0 text-pink-600" aria-hidden="true" />
-                <span>Admin</span>
-              </motion.button>
-            </>
-          )}
+          ) : null}
 
           <motion.a
             whileHover={{ y: -1, scale: 1.02 }}

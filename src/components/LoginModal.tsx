@@ -17,7 +17,6 @@ import {
   PhoneCall,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Smartphone,
   UserPlus,
   X,
@@ -690,23 +689,26 @@ export function LoginModal() {
           className="animate-gradient-flow h-1.5 w-full bg-gradient-to-r from-violet-600 via-blue-600 via-cyan-500 via-pink-500 to-orange-500"
         />
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-indigo-900/20 bg-gradient-to-r from-slate-950 via-indigo-950 to-violet-950 px-5 py-4 text-white">
-          <div>
-            <h2 id="login-modal-title" className="font-display text-base font-bold">
-              Switch AM Designs Portal
-            </h2>
-            <p className="text-xs text-indigo-200">
-              Login, Sign Up, Staff Portal, or Admin Portal
-            </p>
-          </div>
+        <div className="relative flex flex-col items-center border-b border-indigo-900/20 bg-gradient-to-r from-slate-950 via-indigo-950 to-violet-950 px-5 pt-6 pb-5 text-center text-white">
           <button
             type="button"
             onClick={closeLoginModal}
             aria-label="Close login dialog"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-indigo-100 transition-colors hover:bg-white/20 hover:text-white"
+            className="absolute top-3.5 right-3.5 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-indigo-100 transition-colors hover:bg-white/20 hover:text-white"
           >
             <X className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
+          <img
+            src="/assets/aistudio/icon-512_df41b7dd.png"
+            alt="AM Designs & Online Service Centre Logo"
+            className="h-24 w-24 rounded-full bg-[#060c1b] object-contain p-1 shadow-lg shadow-indigo-500/35 ring-2 ring-white/30"
+          />
+          <h2 id="login-modal-title" className="font-display mt-3 text-base font-bold">
+            Switch AM Designs Portal
+          </h2>
+          <p className="mt-0.5 text-xs text-indigo-200">
+            Login, Sign Up, Staff Portal, or Admin Portal
+          </p>
         </div>
 
         {/* Role Selector Tabs */}
@@ -1864,19 +1866,6 @@ export function LoginModal() {
             </div>
           ) : loginModalTab === 'staff' ? (
             <div className="mt-5 space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                <div className="flex items-center gap-2">
-                  <Briefcase className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-                  <p className="text-xs font-bold text-slate-900">
-                    Admin-Issued Staff Login Only
-                  </p>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
-                  Sign in with the Staff ID &amp; password created by Admin to mark daily
-                  attendance, download salary pay slips, and access shop services.
-                </p>
-              </div>
-
               {isStaff ? (
                 <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950">
                   <p className="font-semibold">
@@ -2043,22 +2032,6 @@ export function LoginModal() {
             </div>
           ) : (
             <div className="mt-5 space-y-4">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck
-                    className="h-4 w-4 text-slate-900"
-                    aria-hidden="true"
-                  />
-                  <p className="text-xs font-bold text-slate-900">
-                    Admin Portal Access Only
-                  </p>
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                  Sign in with your Shop Admin Username &amp; Password for full owner control,
-                  billing edits &amp; deletes, attendance, payroll, and Staff ID management.
-                </p>
-              </div>
-
               {isAdmin ? (
                 <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950">
                   <p className="font-semibold">

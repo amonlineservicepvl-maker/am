@@ -10,8 +10,20 @@
   },
   "rewrites": [
     {
-      "source": "/api/(?!health$|admin/login$|index$)(.*)",
-      "destination": "/api/index?__api_path=$1"
+      "source": "/api/health",
+      "destination": "/api/health"
+    },
+    {
+      "source": "/api/admin/login",
+      "destination": "/api/admin/login"
+    },
+    {
+      "source": "/api/index",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index?__api_path=:path*"
     },
     {
       "source": "/((?!api/).*)",
