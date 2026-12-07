@@ -1389,6 +1389,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
 
       if (intent === 'shop') {
         if (isShopOwnerUser(signedInUser)) {
+          if (serverShopRole === 'staff') {
+            setShopBearerToken(null);
+            setServerShopRole(null);
+            setShopStaffFullName(null);
+          }
           setLoginModalOpen(false);
           setLoginWelcome({
             visible: true,
@@ -1402,8 +1407,14 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
             });
           }, 150);
         } else {
+          const attemptedEmail = signedInUser.email ?? 'this Google account';
+          try {
+            await signOut(auth);
+          } catch {
+            // Ignore sign-out error
+          }
           setAuthError(
-            `Signed in as ${signedInUser.email ?? 'customer'} (Customer Mode). Only ${SHOP_OWNER_EMAIL} can unlock the Shop Billing Counter.`
+            `Access denied for ${attemptedEmail}. Please sign in with the authorized Shop Owner Google account (${SHOP_OWNER_EMAIL}) to open the Admin Portal.`
           );
         }
       } else {
