@@ -209,6 +209,18 @@ export function AdminStaffPayrollSection() {
   const [adminConfirmPasswordInput, setAdminConfirmPasswordInput] = useState('');
   const [showChangeAdminPass, setShowChangeAdminPass] = useState(false);
 
+  useEffect(() => {
+    const handleOpenChangePass = () => {
+      setShowChangePasswordCard(true);
+      setError(null);
+      setSuccess(null);
+      clearAuthError();
+    };
+    window.addEventListener('am-open-admin-change-password', handleOpenChangePass);
+    return () =>
+      window.removeEventListener('am-open-admin-change-password', handleOpenChangePass);
+  }, [clearAuthError]);
+
   const [activeTab, setActiveTab] = useState<AdminPayrollTab>('accounts');
   const [todayIst, setTodayIst] = useState(() => new Date().toISOString().slice(0, 10));
   const [loading, setLoading] = useState(false);
@@ -1126,7 +1138,7 @@ export function AdminStaffPayrollSection() {
       />
 
       <div
-        className={`relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16 ${
+        className={`relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8 ${
           previewPayslip ? 'print:hidden' : ''
         }`}
       >

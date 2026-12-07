@@ -206,7 +206,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
 
   // Admin Forgot Password states
   const [adminResetStep, setAdminResetStep] = useState<ResetStep>('none');
-  const [adminForgotMethod, setAdminForgotMethod] = useState<'email' | 'current'>('email');
+  const [adminForgotMethod, setAdminForgotMethod] = useState<'email' | 'current'>('current');
   const [forgotAdminEmail, setForgotAdminEmail] = useState(SHOP_OWNER_EMAIL);
   const [adminResetToken, setAdminResetToken] = useState('');
   const [adminResetMaskedEmail, setAdminResetMaskedEmail] = useState('');
@@ -2199,6 +2199,21 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                         <button
                           type="button"
                           onClick={() => {
+                            setAdminForgotMethod('current');
+                            setLocalError(null);
+                            clearAuthError();
+                          }}
+                          className={`min-h-[36px] rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            adminForgotMethod === 'current'
+                              ? 'bg-rose-600 text-white'
+                              : 'text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Change Password
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
                             setAdminForgotMethod('email');
                             setLocalError(null);
                             clearAuthError();
@@ -2210,21 +2225,6 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                           }`}
                         >
                           Owner Email Reset
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdminForgotMethod('current');
-                            setLocalError(null);
-                            clearAuthError();
-                          }}
-                          className={`min-h-[36px] rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
-                            adminForgotMethod === 'current'
-                              ? 'bg-rose-600 text-white'
-                              : 'text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          Use Current Password
                         </button>
                       </div>
 
@@ -2799,11 +2799,12 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                               setLocalError(null);
                               clearAuthError();
                               setPasswordResetSuccessNote(null);
+                              setAdminForgotMethod('current');
                               setAdminResetStep('verify');
                             }}
                             className="text-xs font-semibold text-rose-700 hover:underline"
                           >
-                            Forgot Password?
+                            Change / Forgot Password?
                           </button>
                         </div>
                         <div className="relative mt-1">

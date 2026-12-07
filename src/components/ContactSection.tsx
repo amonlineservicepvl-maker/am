@@ -241,7 +241,7 @@ export function ContactSection() {
         className="pointer-events-none absolute -right-24 bottom-0 h-80 w-80 rounded-full bg-gradient-to-tr from-pink-400/20 via-orange-300/15 to-amber-300/15 blur-3xl animate-orb-reverse"
       />
 
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           whileInView={{ opacity: 1, y: 0 }}

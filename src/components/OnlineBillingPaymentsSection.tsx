@@ -1237,7 +1237,7 @@ export function OnlineBillingPaymentsSection({
         className="pointer-events-none absolute bottom-16 -right-24 h-72 w-72 rounded-full bg-gradient-to-tr from-pink-400/15 via-violet-300/15 to-orange-300/10 blur-3xl print:hidden"
       />
 
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16 print:max-w-none print:px-0">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8 print:max-w-none print:px-0">
         <div className="max-w-3xl print:hidden">
           <p className="text-xs font-bold tracking-wide uppercase">
             <span className="bg-gradient-to-r from-violet-700 via-blue-600 to-cyan-600 bg-clip-text text-transparent">

@@ -128,6 +128,7 @@ interface ClaimedAdminRecord {
   claimedAt: string;
   resetByOwner?: boolean;
   resetAt?: string;
+  sourceEnvFingerprint?: string;
 }
 
 interface PasswordResetRecord {
@@ -290,6 +291,10 @@ function readClaimedAdmin(): ClaimedAdminRecord | null {
         claimedAt: typeof parsed.claimedAt === 'string' ? parsed.claimedAt : '',
         resetByOwner: parsed.resetByOwner === true,
         resetAt: typeof parsed.resetAt === 'string' ? parsed.resetAt : undefined,
+        sourceEnvFingerprint:
+          typeof parsed.sourceEnvFingerprint === 'string'
+            ? parsed.sourceEnvFingerprint
+            : undefined,
       };
     }
     return null;
@@ -1074,6 +1079,57 @@ export function createApiApp(): express.Express {
     return { username: envUser, password: envPass };
   };
 
+  const getEnvAdminFingerprint = (
+    envAdmin: { username: string; password: string } | null
+  ): string | undefined => {
+    if (!envAdmin) return undefined;
+    return crypto
+      .createHash('sha256')
+      .update(`${envAdmin.username}\0${envAdmin.password}`)
+      .digest('hex');
+  };
+
+  const verifyActiveAdminCredentials = (
+    candidateUsername: string,
+    candidatePassword: string
+  ): { ok: boolean; activeUsername: string; envFingerprint?: string } => {
+    const envAdmin = getEnvAdminCredentials();
+    const envFingerprint = getEnvAdminFingerprint(envAdmin);
+    const claimed = readClaimedAdmin();
+
+    // If the Admin has explicitly updated their own password in-app, honor it
+    // unless the owner later rotated SHOP_ADMIN_USERNAME / SHOP_ADMIN_PASSWORD in env.
+    const useCustomClaimed =
+      Boolean(claimed) &&
+      (!envAdmin ||
+        (claimed?.resetByOwner === true &&
+          (!claimed.sourceEnvFingerprint ||
+            claimed.sourceEnvFingerprint === envFingerprint)));
+
+    if (useCustomClaimed && claimed) {
+      const ok =
+        safeEqualStrings(candidateUsername, claimed.username) &&
+        verifyScryptPassword(candidatePassword, claimed.salt, claimed.passwordHash);
+      return { ok, activeUsername: claimed.username, envFingerprint };
+    }
+
+    if (envAdmin) {
+      const ok =
+        safeEqualStrings(candidateUsername, envAdmin.username) &&
+        safeEqualStrings(candidatePassword, envAdmin.password);
+      return { ok, activeUsername: envAdmin.username, envFingerprint };
+    }
+
+    const ok =
+      safeEqualStrings(candidateUsername, INITIAL_ADMIN_USERNAME) &&
+      verifyScryptPassword(
+        candidatePassword,
+        INITIAL_ADMIN_SALT,
+        INITIAL_ADMIN_PASSWORD_HASH
+      );
+    return { ok, activeUsername: INITIAL_ADMIN_USERNAME, envFingerprint };
+  };
+
   // ---------------------------------------------------------------------------
   // Health & Shop Admin Authentication Routes
   // ---------------------------------------------------------------------------
@@ -1199,47 +1255,14 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const envAdmin = getEnvAdminCredentials();
-    if (envAdmin) {
-      const userOk = safeEqualStrings(username, envAdmin.username);
-      const passOk = safeEqualStrings(password, envAdmin.password);
-      if (!userOk || !passOk) {
-        res.status(401).json({ error: 'Incorrect admin username or password.' });
-        return;
-      }
-
-      const token = signShopToken(envAdmin.username, 'admin');
-      res.json({ token, username: envAdmin.username, role: 'admin' });
-      return;
-    }
-
-    const claimed = readClaimedAdmin();
-    if (claimed) {
-      const userOk = safeEqualStrings(username, claimed.username);
-      const passOk = verifyScryptPassword(password, claimed.salt, claimed.passwordHash);
-      if (!userOk || !passOk) {
-        res.status(401).json({ error: 'Incorrect admin username or password.' });
-        return;
-      }
-
-      const token = signShopToken(claimed.username, 'admin');
-      res.json({ token, username: claimed.username, role: 'admin' });
-      return;
-    }
-
-    const userOk = safeEqualStrings(username, INITIAL_ADMIN_USERNAME);
-    const passOk = verifyScryptPassword(
-      password,
-      INITIAL_ADMIN_SALT,
-      INITIAL_ADMIN_PASSWORD_HASH
-    );
-    if (!userOk || !passOk) {
+    const verification = verifyActiveAdminCredentials(username, password);
+    if (!verification.ok) {
       res.status(401).json({ error: 'Incorrect admin username or password.' });
       return;
     }
 
-    const token = signShopToken(INITIAL_ADMIN_USERNAME, 'admin');
-    res.json({ token, username: INITIAL_ADMIN_USERNAME, role: 'admin' });
+    const token = signShopToken(verification.activeUsername, 'admin');
+    res.json({ token, username: verification.activeUsername, role: 'admin' });
   };
 
   app.post('/api/admin/login', handleAdminLogin);
@@ -1461,6 +1484,7 @@ export function createApiApp(): express.Express {
     const passwordHash = crypto.scryptSync(newPassword, salt, 64).toString('hex');
     const nowIso = new Date().toISOString();
     const previousClaimed = readClaimedAdmin();
+    const envFingerprint = getEnvAdminFingerprint(getEnvAdminCredentials());
 
     writeAdminResetRecord({
       username: targetUsername,
@@ -1469,6 +1493,7 @@ export function createApiApp(): express.Express {
       claimedAt: previousClaimed?.claimedAt || nowIso,
       resetByOwner: true,
       resetAt: nowIso,
+      sourceEnvFingerprint: envFingerprint,
     });
 
     writePasswordResetRecords(
@@ -1547,44 +1572,17 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const envAdmin = getEnvAdminCredentials();
-    if (envAdmin) {
-      res.status(409).json({
-        error:
-          'Admin credentials are managed by Vercel environment variables (SHOP_ADMIN_USERNAME / SHOP_ADMIN_PASSWORD). Update them in Vercel Project Settings -> Environment Variables.',
-      });
-      return;
-    }
-
     const claimed = readClaimedAdmin();
+    const verification = verifyActiveAdminCredentials(currentUsername, currentPassword);
 
-    let activeUsername = INITIAL_ADMIN_USERNAME;
-    let verified = false;
-
-    if (claimed) {
-      activeUsername = claimed.username;
-      verified =
-        safeEqualStrings(currentUsername, claimed.username) &&
-        verifyScryptPassword(currentPassword, claimed.salt, claimed.passwordHash);
-    } else {
-      activeUsername = INITIAL_ADMIN_USERNAME;
-      verified =
-        safeEqualStrings(currentUsername, INITIAL_ADMIN_USERNAME) &&
-        verifyScryptPassword(
-          currentPassword,
-          INITIAL_ADMIN_SALT,
-          INITIAL_ADMIN_PASSWORD_HASH
-        );
-    }
-
-    if (!verified) {
+    if (!verification.ok) {
       res.status(401).json({
         error: 'Current Admin username or current password is incorrect.',
       });
       return;
     }
 
-    const targetUsername = newUsernameRaw || activeUsername;
+    const targetUsername = newUsernameRaw || verification.activeUsername;
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = crypto.scryptSync(newPassword, salt, 64).toString('hex');
     const nowIso = new Date().toISOString();
@@ -1596,6 +1594,7 @@ export function createApiApp(): express.Express {
       claimedAt: claimed?.claimedAt || nowIso,
       resetByOwner: true,
       resetAt: nowIso,
+      sourceEnvFingerprint: verification.envFingerprint,
     });
 
     const token = isBearerAdmin ? signShopToken(targetUsername, 'admin') : undefined;

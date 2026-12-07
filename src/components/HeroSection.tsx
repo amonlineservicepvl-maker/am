@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Briefcase,
   CheckCircle2,
+  KeyRound,
   Lock,
   LogOut,
   MessageCircle,
@@ -72,12 +73,12 @@ export function HeroSection() {
   return (
     <section
       id="home"
-      className="bg-mesh-aurora relative overflow-hidden border-b border-indigo-200/70 bg-[#F7F8FF] pt-7 pb-14 sm:pt-10 sm:pb-16 lg:flex lg:min-h-[calc(100vh-4rem)] lg:flex-col lg:justify-center lg:py-12 print:hidden"
+      className="bg-mesh-aurora relative overflow-hidden border-b border-indigo-200/70 bg-[#F7F8FF] pt-6 pb-12 sm:pt-8 sm:pb-14 lg:py-10 print:hidden"
     >
       {/* Interactive multi-layer constellation, cursor aurora, click ripples, grid beams & orbital geometry */}
       <InteractiveBackground variant="hero" />
 
-      <div className="relative z-10 mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative z-10 mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-12 xl:gap-14">
           {/* Left Narrative + Real Punalvasal Studio Showcase */}
           <div className="flex flex-col lg:col-span-6">
@@ -307,17 +308,35 @@ export function HeroSection() {
                     )}
                   </div>
 
-                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openLoginModal(isAdmin ? 'staff' : isCustomer ? 'staff' : 'shop')
-                      }
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      <Lock className="h-3.5 w-3.5 text-violet-700" aria-hidden="true" />
-                      <span>Switch Account / Portal</span>
-                    </button>
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200/80 pt-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openLoginModal(isAdmin ? 'staff' : isCustomer ? 'staff' : 'shop')
+                        }
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Lock className="h-3.5 w-3.5 text-violet-700" aria-hidden="true" />
+                        <span>Switch Account / Portal</span>
+                      </button>
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dispatchWorkspaceFocus('#staff-payroll');
+                            window.setTimeout(() => {
+                              window.dispatchEvent(new CustomEvent('am-open-admin-change-password'));
+                            }, 120);
+                          }}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50/80 px-3.5 py-2 text-xs font-semibold text-rose-900 transition-colors hover:bg-rose-100 whitespace-nowrap"
+                        >
+                          <KeyRound className="h-3.5 w-3.5 text-rose-700" aria-hidden="true" />
+                          <span>Change Password</span>
+                        </button>
+                      )}
+                    </div>
 
                     <button
                       type="button"

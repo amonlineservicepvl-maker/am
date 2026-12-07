@@ -462,7 +462,7 @@ export function ServicesSection({
         className="pointer-events-none absolute bottom-16 -left-28 h-96 w-96 rounded-full bg-gradient-to-br from-blue-400/15 via-cyan-400/15 to-teal-300/10 blur-3xl"
       />
 
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         {/* Header + Search */}
         <motion.div
           initial={{ opacity: 0, y: 14 }}

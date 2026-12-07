@@ -95,7 +95,7 @@ export function Navbar() {
         aria-hidden="true"
         className="animate-gradient-flow h-[2.5px] w-full bg-gradient-to-r from-violet-600 via-blue-600 via-cyan-500 via-pink-500 to-orange-500"
       />
-      <div className="mx-auto flex h-16 w-full max-w-[1920px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="mx-auto flex h-16 w-full max-w-[1400px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         {/* Zone 1 (Left): Mobile Menu Toggle */}
         <div className="flex items-center shrink-0 lg:hidden">
           <button

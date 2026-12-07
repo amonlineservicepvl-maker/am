@@ -159,7 +159,7 @@ export function ServiceWorkflowSection() {
       id="workflow"
       className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-violet-50/40 via-white to-blue-50/30 py-16 sm:py-22 print:hidden"
     >
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         {/* How Our Punalvasal Counter Works (Editorial 3-Column Strip) */}
         <div className="max-w-2xl">
           <p className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-blue-700">

@@ -120,7 +120,7 @@ export function DesignStudioSection({ onRequestDesign }: DesignStudioSectionProp
         aria-hidden="true"
         className="pointer-events-none absolute -top-24 left-1/3 h-80 w-80 rounded-full bg-gradient-to-br from-pink-400/15 via-orange-300/10 to-violet-400/15 blur-3xl"
       />
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
         <div className="flex flex-col justify-between gap-4 border-b border-indigo-200/70 pb-6 md:flex-row md:items-end">
           <div className="max-w-2xl">

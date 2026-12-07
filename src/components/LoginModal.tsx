@@ -144,7 +144,7 @@ export function LoginModal() {
 
   // Admin Forgot Password states
   const [adminResetStep, setAdminResetStep] = useState<ModalResetStep>('none');
-  const [adminForgotMethod, setAdminForgotMethod] = useState<'email' | 'current'>('email');
+  const [adminForgotMethod, setAdminForgotMethod] = useState<'email' | 'current'>('current');
   const [forgotAdminEmail, setForgotAdminEmail] = useState(SHOP_OWNER_EMAIL);
   const [adminResetToken, setAdminResetToken] = useState('');
   const [adminResetMaskedEmail, setAdminResetMaskedEmail] = useState('');
@@ -2662,11 +2662,12 @@ export function LoginModal() {
                               setLocalError(null);
                               clearAuthError();
                               setPasswordResetSuccessNote(null);
+                              setAdminForgotMethod('current');
                               setAdminResetStep('verify');
                             }}
                             className="text-[11px] font-semibold text-rose-700 hover:underline"
                           >
-                            Forgot Password?
+                            Change / Forgot Password?
                           </button>
                         </div>
                         <div className="relative mt-1">

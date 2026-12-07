@@ -267,7 +267,7 @@ export function CustomerPortalSection({
         className="pointer-events-none absolute -bottom-24 left-0 h-72 w-72 rounded-full bg-gradient-to-tr from-blue-400/15 via-cyan-300/15 to-emerald-300/15 blur-3xl animate-orb-reverse"
       />
 
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-xs font-bold tracking-wide uppercase">

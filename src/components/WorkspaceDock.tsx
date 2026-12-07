@@ -126,7 +126,7 @@ export function WorkspaceDock({
       aria-label="Shop workspace switcher"
       className="relative z-20 border-b border-indigo-200/70 bg-gradient-to-r from-[#F7F8FF] via-indigo-50/45 to-cyan-50/40 py-4 sm:py-5 print:hidden"
     >
-      <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         <div className="glass-apple flex flex-col justify-between gap-3.5 rounded-3xl p-3.5 sm:p-4 lg:flex-row lg:items-center">
           <div className="flex items-center gap-3 px-1">
             <div

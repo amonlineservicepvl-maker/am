@@ -158,7 +158,7 @@ export function ReviewsSection() {
         aria-hidden="true"
         className="pointer-events-none absolute -top-20 right-10 h-72 w-72 rounded-full bg-gradient-to-br from-orange-400/15 via-pink-400/15 to-violet-400/15 blur-3xl"
       />
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           whileInView={{ opacity: 1, y: 0 }}

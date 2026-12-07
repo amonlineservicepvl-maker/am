@@ -39,7 +39,7 @@ export function Footer() {
         className="pointer-events-none absolute -top-20 right-1/5 h-72 w-72 rounded-full bg-cyan-500/10 blur-3xl"
       />
 
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 py-12 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative mx-auto w-full max-w-[1400px] px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
           <div className="md:col-span-5">
             <div className="flex items-center gap-3">
