@@ -33,6 +33,7 @@ import {
   isValidIndianMobile,
   normalizeIndianPhone,
 } from '../utils/indianPhone';
+import { InteractiveBackground } from './InteractiveBackground';
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
@@ -2858,14 +2859,7 @@ export function LoginGatewayPage() {
     <div
       className="bg-mesh-aurora relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#F7F8FF] px-4 py-8 text-slate-900 sm:px-6 lg:px-8"
     >
-      <div
-        aria-hidden="true"
-        className="animate-orb-slow pointer-events-none absolute -top-24 -left-24 h-80 w-80 rounded-full bg-violet-500/20 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="animate-orb-reverse pointer-events-none absolute -right-24 -bottom-24 h-80 w-80 rounded-full bg-cyan-400/20 blur-3xl"
-      />
+      <InteractiveBackground variant="hero" />
       <div className="relative z-10 mb-6 flex flex-col items-center text-center">
         <div className="relative">
           <div

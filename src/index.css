@@ -64,6 +64,88 @@
   }
 }
 
+@keyframes auroraRibbonDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  33% {
+    transform: translate3d(34px, -22px, 0) rotate(4deg) scale(1.07);
+  }
+  66% {
+    transform: translate3d(-24px, 18px, 0) rotate(-3deg) scale(0.96);
+  }
+}
+
+@keyframes gridBeamX {
+  0% {
+    transform: translate3d(-260px, 0, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(115vw, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes gridBeamY {
+  0% {
+    transform: translate3d(0, -240px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(0, 110vh, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes orbitSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes prismFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(12deg);
+  }
+  50% {
+    transform: translate3d(10px, -16px, 0) rotate(22deg);
+  }
+}
+
+@keyframes prismFloatDelayed {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-12deg);
+  }
+  50% {
+    transform: translate3d(-12px, -14px, 0) rotate(-22deg);
+  }
+}
+
 .animate-orb-slow {
   animation: floatOrbSlow 14s ease-in-out infinite;
   will-change: transform;
@@ -82,6 +164,51 @@
 .animate-gradient-flow {
   background-size: 200% 200%;
   animation: gradientFlow 8s ease infinite;
+}
+
+.animate-aurora-ribbon {
+  animation: auroraRibbonDrift 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-beam-x {
+  animation: gridBeamX 9.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-beam-x-delayed {
+  animation: gridBeamX 12.5s cubic-bezier(0.4, 0, 0.2, 1) 4.5s infinite;
+  will-change: transform, opacity;
+}
+
+.animate-beam-y {
+  animation: gridBeamY 11s cubic-bezier(0.4, 0, 0.2, 1) 1.5s infinite;
+  will-change: transform, opacity;
+}
+
+.animate-beam-y-delayed {
+  animation: gridBeamY 13.5s cubic-bezier(0.4, 0, 0.2, 1) 6s infinite;
+  will-change: transform, opacity;
+}
+
+.animate-orbit-slow {
+  animation: orbitSpinSlow 42s linear infinite;
+  will-change: transform;
+}
+
+.animate-orbit-reverse {
+  animation: orbitSpinReverse 52s linear infinite;
+  will-change: transform;
+}
+
+.animate-prism-float {
+  animation: prismFloat 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-prism-float-delayed {
+  animation: prismFloatDelayed 11s ease-in-out 2s infinite;
+  will-change: transform;
 }
 
 /* Apple-style Frosted Glass & SaaS Surfaces */

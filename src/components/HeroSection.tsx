@@ -14,6 +14,7 @@ import { motion } from 'motion/react';
 import { useState } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
 import { BUSINESS_INFO, getWhatsAppUrl, SERVICE_CATEGORIES } from '../data/businessData';
+import { InteractiveBackground } from './InteractiveBackground';
 import { PortalLoginCard } from './LoginGatewayPage';
 import { AnimatedCounter, TiltCard } from './MotionPrimitives';
 import { dispatchWorkspaceFocus } from './Navbar';
@@ -73,31 +74,10 @@ export function HeroSection() {
       id="home"
       className="bg-mesh-aurora relative overflow-hidden border-b border-indigo-200/70 bg-[#F7F8FF] pt-7 pb-14 sm:pt-10 sm:pb-16 lg:flex lg:min-h-[calc(100vh-4rem)] lg:flex-col lg:justify-center lg:py-12 print:hidden"
     >
-      {/* Subtle GPU-accelerated ambient gradient orbs */}
-      <div
-        aria-hidden="true"
-        className="animate-orb-slow pointer-events-none absolute -top-28 -left-24 h-88 w-88 rounded-full bg-gradient-to-br from-violet-500/24 via-blue-500/18 to-cyan-400/20 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="animate-orb-reverse pointer-events-none absolute top-14 -right-24 h-96 w-96 rounded-full bg-gradient-to-br from-pink-500/18 via-purple-500/16 to-cyan-400/16 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="animate-float-gentle pointer-events-none absolute bottom-10 left-1/3 h-64 w-64 rounded-full bg-gradient-to-tr from-blue-400/12 via-cyan-300/12 to-pink-300/12 blur-3xl"
-      />
+      {/* Interactive multi-layer constellation, cursor aurora, click ripples, grid beams & orbital geometry */}
+      <InteractiveBackground variant="hero" />
 
-      {/* Subtle architectural dot backdrop */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-[0.18]"
-        style={{
-          backgroundImage: 'radial-gradient(#6366f1 1px, transparent 1px)',
-          backgroundSize: '26px 26px',
-        }}
-      />
-
-      <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+      <div className="relative z-10 mx-auto w-full max-w-[1920px] px-4 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-12 xl:gap-14">
           {/* Left Narrative + Real Punalvasal Studio Showcase */}
           <div className="flex flex-col lg:col-span-6">

@@ -14,6 +14,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingWhatsApp } from './components/FloatingWhatsApp';
 import { Footer } from './components/Footer';
 import { HeroSection } from './components/HeroSection';
+import { InteractiveBackground } from './components/InteractiveBackground';
 import { LoginModal } from './components/LoginModal';
 import { Navbar } from './components/Navbar';
 import {
@@ -276,7 +277,8 @@ function AppContent() {
     (isAdmin ? 'Admin Portal' : 'Counter Staff');
 
   return (
-    <div className="min-h-screen bg-[#F7F8FF] text-slate-900">
+    <div className="relative min-h-screen bg-[#F7F8FF] text-slate-900">
+      <InteractiveBackground variant="page" />
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -296,7 +298,7 @@ function AppContent() {
 
       <Navbar />
 
-      <main>
+      <main className="relative z-10">
         {/* Top Hero with Embedded Colorful Login / Sign Up / Staff / Admin Portal */}
         <HeroSection />
 
