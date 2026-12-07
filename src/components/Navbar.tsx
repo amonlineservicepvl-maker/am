@@ -1,6 +1,6 @@
 import { Briefcase, Lock, LogOut, Menu, Phone, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
 import { BUSINESS_INFO } from '../data/businessData';
 
@@ -39,7 +39,11 @@ export function dispatchWorkspaceFocus(href: string) {
   window.dispatchEvent(new CustomEvent('am-workspace-focus', { detail: href }));
 }
 
-export function Navbar() {
+interface NavbarProps {
+  activeWorkspaceHref?: string;
+}
+
+export function Navbar({ activeWorkspaceHref }: NavbarProps = {}) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeHref, setActiveHref] = useState<string>('');
   const [scrolled, setScrolled] = useState(false);
@@ -77,7 +81,16 @@ export function Navbar() {
     return () => window.removeEventListener('scroll', onScroll);
   }, [navLinks]);
 
-  const handleLinkClick = (href: string) => {
+  const effectiveActiveHref =
+    isAdmin && activeWorkspaceHref ? activeWorkspaceHref : activeHref;
+
+  const handleLinkClick = (
+    event: MouseEvent<HTMLAnchorElement>,
+    href: string
+  ) => {
+    if (isAdmin) {
+      event.preventDefault();
+    }
     dispatchWorkspaceFocus(href);
     setActiveHref(href);
     setMobileMenuOpen(false);
@@ -116,12 +129,12 @@ export function Navbar() {
           className="hidden lg:flex items-center gap-1 rounded-2xl border border-indigo-200/60 bg-white/65 p-1 shadow-2xs backdrop-blur-md"
         >
           {navLinks.map((link) => {
-            const isActive = activeHref === link.href;
+            const isActive = effectiveActiveHref === link.href;
             return (
               <a
                 key={link.href}
                 href={link.href}
-                onClick={() => handleLinkClick(link.href)}
+                onClick={(e) => handleLinkClick(e, link.href)}
                 className={`relative rounded-xl px-3.5 py-1.5 text-xs xl:text-sm font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700 ${
                   isActive
                     ? 'bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-600 text-white shadow-sm shadow-indigo-500/25'
@@ -225,12 +238,12 @@ export function Navbar() {
           >
             <div className="flex flex-col gap-1 px-4 py-3">
               {navLinks.map((link) => {
-                const isActive = activeHref === link.href;
+                const isActive = effectiveActiveHref === link.href;
                 return (
                   <a
                     key={link.href}
                     href={link.href}
-                    onClick={() => handleLinkClick(link.href)}
+                    onClick={(e) => handleLinkClick(e, link.href)}
                     className={`flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-sm font-semibold transition-colors ${
                       isActive
                         ? 'bg-gradient-to-r from-violet-600 to-blue-600 text-white shadow-xs'

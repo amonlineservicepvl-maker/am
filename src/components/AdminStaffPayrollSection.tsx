@@ -1126,7 +1126,7 @@ export function AdminStaffPayrollSection() {
     <section
       id="staff-payroll"
       data-payslip-active={previewPayslip ? 'true' : 'false'}
-      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-violet-50/45 via-[#F7F8FF] to-cyan-50/40 py-14 sm:py-20 print:overflow-visible print:border-none print:bg-white print:py-0"
+      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-violet-50/45 via-[#F7F8FF] to-cyan-50/40 py-6 sm:py-8 print:overflow-visible print:border-none print:bg-white print:py-0"
     >
       <div
         aria-hidden="true"

@@ -441,7 +441,7 @@ export function NalavariyamTrackerSection() {
   return (
     <section
       id="nalavariyam-register"
-      className="relative overflow-hidden border-b border-cyan-200/70 bg-gradient-to-b from-cyan-50/45 via-[#F7F8FF] to-indigo-50/35 py-16 sm:py-20 print:hidden"
+      className="relative overflow-hidden border-b border-cyan-200/70 bg-gradient-to-b from-cyan-50/45 via-[#F7F8FF] to-indigo-50/35 py-6 sm:py-8 print:hidden"
     >
       <div
         aria-hidden="true"

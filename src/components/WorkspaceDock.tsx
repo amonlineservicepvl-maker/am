@@ -4,6 +4,7 @@ import {
   CalendarCheck2,
   ClipboardCheck,
   FileSpreadsheet,
+  KeyRound,
   LayoutGrid,
   ReceiptText,
   ShieldCheck,
@@ -47,18 +48,17 @@ export function WorkspaceDock({
   displayName,
 }: WorkspaceDockProps) {
   const tabs = useMemo<WorkspaceTabDef[]>(() => {
-    const list: WorkspaceTabDef[] = [
-      {
-        id: 'all',
-        label: 'All Modules',
-        shortLabel: 'All',
-        icon: LayoutGrid,
-        accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
-      },
-    ];
+    const list: WorkspaceTabDef[] = [];
 
-    if (isStaff) {
+    if (isStaff && !isAdmin) {
       list.push(
+        {
+          id: 'all',
+          label: 'All Modules',
+          shortLabel: 'All',
+          icon: LayoutGrid,
+          accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
+        },
         {
           id: 'staff-workspace',
           label: 'Attendance',
@@ -86,29 +86,36 @@ export function WorkspaceDock({
     if (isAdmin) {
       list.push(
         {
+          id: 'services',
+          label: 'Services',
+          shortLabel: 'Services',
+          icon: Briefcase,
+          accentGradient: 'from-pink-600 via-rose-500 to-orange-500',
+        },
+        {
           id: 'billing',
-          label: 'Billing & POS',
+          label: 'Billing',
           shortLabel: 'Billing',
           icon: ReceiptText,
           accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
         },
         {
           id: 'staff-payroll',
-          label: 'Staff & Payroll',
-          shortLabel: 'Payroll',
+          label: 'Staff & Pay',
+          shortLabel: 'Staff & Pay',
           icon: Users,
           accentGradient: 'from-purple-600 via-pink-500 to-orange-500',
         },
         {
           id: 'stocks',
-          label: 'Stocks & Assets',
+          label: 'Stocks',
           shortLabel: 'Stocks',
           icon: Boxes,
           accentGradient: 'from-blue-600 to-cyan-500',
         },
         {
           id: 'nalavariyam-register',
-          label: 'Nalavariyam Register',
+          label: 'Nalavariyam',
           shortLabel: 'Nalavariyam',
           icon: ClipboardCheck,
           accentGradient: 'from-cyan-600 to-blue-600',
@@ -124,10 +131,10 @@ export function WorkspaceDock({
   return (
     <section
       aria-label="Shop workspace switcher"
-      className="relative z-20 border-b border-indigo-200/70 bg-gradient-to-r from-[#F7F8FF] via-indigo-50/45 to-cyan-50/40 py-4 sm:py-5 print:hidden"
+      className="relative z-20 border-b border-indigo-200/70 bg-gradient-to-r from-[#F7F8FF] via-indigo-50/45 to-cyan-50/40 py-2.5 sm:py-3 print:hidden"
     >
       <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8">
-        <div className="glass-apple flex flex-col justify-between gap-3.5 rounded-3xl p-3.5 sm:p-4 lg:flex-row lg:items-center">
+        <div className="glass-apple flex flex-col justify-between gap-2.5 rounded-2xl p-2.5 sm:p-3 lg:flex-row lg:items-center">
           <div className="flex items-center gap-3 px-1">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm ${
@@ -191,6 +198,22 @@ export function WorkspaceDock({
                 </button>
               );
             })}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectTab('staff-payroll');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('am-open-admin-change-password'));
+                  }, 60);
+                }}
+                title="Change Admin Username & Password"
+                className="ml-1 inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/85 px-3 py-1.5 text-xs font-bold text-rose-800 transition-colors hover:bg-rose-100 whitespace-nowrap"
+              >
+                <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden xl:inline">Password</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

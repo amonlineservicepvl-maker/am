@@ -18,10 +18,10 @@ const IS_PRODUCTION =
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const VERCEL_PRODUCTION_ORIGIN = 'https://am-online-service-centre.vercel.app';
 const SHOP_OWNER_EMAIL = 'amonlineservicepvl@gmail.com';
-const INITIAL_ADMIN_USERNAME = 'admin2026';
-const INITIAL_ADMIN_SALT = 'dcf81a493690c3648d7e0534df0673a3';
+const INITIAL_ADMIN_USERNAME = 'amabi2000';
+const INITIAL_ADMIN_SALT = '3103a77f1d3b15f00b88cb4f6f4db0c6';
 const INITIAL_ADMIN_PASSWORD_HASH =
-  '1c8f465c65a61f6df1e0beee1dcb5dd56a4a20c4914b0bc110f2e4b805205363695b957f1c1bfbd87b5b6a2b1308306f6e1b6e150ae32e91f94eff424c6beab5';
+  '5a49d97151cef74c9f5e2d7b739bc05db3361c90005847128498b2b91510bd257fc4072e353ffeb3d7e7d0d7c257f159e369d0c8dfb5afcff49801ee1aa80675';
 
 function resolveWritableDataDir(): string {
   const candidates = [

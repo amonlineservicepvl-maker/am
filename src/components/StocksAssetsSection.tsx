@@ -402,7 +402,7 @@ export function StocksAssetsSection() {
   return (
     <section
       id="stocks"
-      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-[#F7F8FF] via-indigo-50/25 to-white py-16 sm:py-20 print:hidden"
+      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-[#F7F8FF] via-indigo-50/25 to-white py-6 sm:py-8 print:hidden"
     >
       <div
         aria-hidden="true"

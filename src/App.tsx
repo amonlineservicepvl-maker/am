@@ -57,7 +57,7 @@ function AppContent() {
     dismissLoginWelcome,
   } = useShopAuth();
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabId>('all');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabId>('billing');
   const billSectionRef = useRef<HTMLElement | null>(null);
   const portalSectionRef = useRef<HTMLElement | null>(null);
   const [requestedService, setRequestedService] = useState(
@@ -72,6 +72,26 @@ function AppContent() {
       rate: '',
     },
   ]);
+
+  const isAdminSessionActive = (authReady || isPasswordShopOwner) && isAdmin;
+
+  // Keep Admin strictly on one of the 5 dedicated single-page views (never 'all')
+  useEffect(() => {
+    if (isAdminSessionActive) {
+      setWorkspaceTab((prev) =>
+        prev === 'services' ||
+        prev === 'billing' ||
+        prev === 'staff-payroll' ||
+        prev === 'stocks' ||
+        prev === 'nalavariyam-register'
+          ? prev
+          : 'billing'
+      );
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else if (isStaff) {
+      setWorkspaceTab('all');
+    }
+  }, [isAdminSessionActive, isStaff]);
 
   useEffect(() => {
     const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -90,6 +110,11 @@ function AppContent() {
           mapped === 'staff-payroll' ||
           mapped === 'nalavariyam-register')
       ) {
+        return;
+      }
+      if (isAdmin) {
+        setWorkspaceTab(mapped);
+        window.scrollTo({ top: 0, behavior: 'auto' });
         return;
       }
       if (mapped === 'services') {
@@ -225,12 +250,16 @@ function AppContent() {
       }
       return next;
     });
-    setWorkspaceTab((prev) => (prev === 'all' ? prev : 'billing'));
-    window.requestAnimationFrame(() => {
-      if (billSectionRef.current) {
-        billSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
+    setWorkspaceTab('billing');
+    if (isAdminSessionActive) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } else {
+      window.requestAnimationFrame(() => {
+        if (billSectionRef.current) {
+          billSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    }
   };
 
   const handleRequestService = (serviceName: string) => {
@@ -246,6 +275,11 @@ function AppContent() {
   };
 
   const handleWorkspaceTabChange = (nextTab: WorkspaceTabId) => {
+    if (isAdminSessionActive) {
+      setWorkspaceTab(nextTab);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
     if (nextTab === 'services') {
       setWorkspaceTab('all');
       window.requestAnimationFrame(() => {
@@ -268,6 +302,17 @@ function AppContent() {
       });
     }
   };
+
+  const activeAdminHref =
+    workspaceTab === 'services'
+      ? '#services'
+      : workspaceTab === 'staff-payroll'
+        ? '#staff-payroll'
+        : workspaceTab === 'stocks'
+          ? '#stocks'
+          : workspaceTab === 'nalavariyam-register'
+            ? '#nalavariyam-register'
+            : '#billing';
 
   const workspaceDisplayName =
     shopStaffFullName ||
@@ -296,109 +341,100 @@ function AppContent() {
         </div>
       )}
 
-      <Navbar />
+      <Navbar activeWorkspaceHref={isAdminSessionActive ? activeAdminHref : undefined} />
 
       <main className="relative z-10">
-        {/* Top Hero with Embedded Colorful Login / Sign Up / Staff / Admin Portal */}
-        <HeroSection />
-
-        {/* All 17 Dedicated Online & Studio Counters */}
-        <ServicesSection
-          onAddServiceToBill={handleAddServiceToBill}
-          onAddCategoryToBill={handleAddCategoryToBill}
-          onRequestService={handleRequestService}
-        />
-
-        {/* Custom Print, Cards & Photo Lab Showcase */}
-        <DesignStudioSection onRequestDesign={handleRequestService} />
-
-        {/* Counter Process & Document Readiness Checklist */}
-        <ServiceWorkflowSection />
-
-        {/* Customer Portal: visible ONLY when a customer is signed in */}
-        {authReady && isCustomer && (
-          <CustomerPortalSection
-            requestedService={requestedService}
-            portalSectionRef={portalSectionRef}
-          />
-        )}
-
-        {/* Private Shop Counter: visible ONLY when verified Admin or Staff is signed in */}
-        {(authReady || isPasswordShopOwner) && isShopOwner && (
+        {isAdminSessionActive ? (
           <>
             <WorkspaceDock
               activeTab={workspaceTab}
               onSelectTab={handleWorkspaceTabChange}
               isAdmin={isAdmin}
-              isStaff={isStaff}
+              isStaff={false}
               displayName={workspaceDisplayName}
             />
-            {isStaff && (
-              <div
-                className={
-                  workspaceTab === 'all' ||
-                  workspaceTab === 'staff-workspace' ||
-                  workspaceTab === 'staff-payslips'
-                    ? 'block'
-                    : 'hidden print:block'
-                }
-              >
-                <StaffAttendancePayslipSection />
-              </div>
+            <div className={workspaceTab === 'services' ? 'block' : 'hidden'}>
+              <ServicesSection
+                onAddServiceToBill={handleAddServiceToBill}
+                onAddCategoryToBill={handleAddCategoryToBill}
+                onRequestService={handleRequestService}
+              />
+            </div>
+            <div className={workspaceTab === 'billing' ? 'block' : 'hidden'}>
+              <OnlineBillingPaymentsSection
+                billItems={billItems}
+                setBillItems={setBillItems}
+                billSectionRef={billSectionRef}
+              />
+            </div>
+            <div className={workspaceTab === 'staff-payroll' ? 'block' : 'hidden'}>
+              <AdminStaffPayrollSection />
+            </div>
+            <div className={workspaceTab === 'stocks' ? 'block' : 'hidden'}>
+              <StocksAssetsSection />
+            </div>
+            <div className={workspaceTab === 'nalavariyam-register' ? 'block' : 'hidden'}>
+              <NalavariyamTrackerSection />
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Top Hero with Embedded Colorful Login / Sign Up / Staff / Admin Portal */}
+            <HeroSection />
+
+            {/* All 17 Dedicated Online & Studio Counters */}
+            <ServicesSection
+              onAddServiceToBill={handleAddServiceToBill}
+              onAddCategoryToBill={handleAddCategoryToBill}
+              onRequestService={handleRequestService}
+            />
+
+            {/* Custom Print, Cards & Photo Lab Showcase */}
+            <DesignStudioSection onRequestDesign={handleRequestService} />
+
+            {/* Counter Process & Document Readiness Checklist */}
+            <ServiceWorkflowSection />
+
+            {/* Customer Portal: visible ONLY when a customer is signed in */}
+            {authReady && isCustomer && (
+              <CustomerPortalSection
+                requestedService={requestedService}
+                portalSectionRef={portalSectionRef}
+              />
             )}
-            {isAdmin && (
+
+            {/* Private Staff Counter: visible ONLY when verified Staff is signed in */}
+            {(authReady || isPasswordShopOwner) && isShopOwner && isStaff && (
               <>
+                <WorkspaceDock
+                  activeTab={workspaceTab}
+                  onSelectTab={handleWorkspaceTabChange}
+                  isAdmin={false}
+                  isStaff={isStaff}
+                  displayName={workspaceDisplayName}
+                />
                 <div
                   className={
-                    workspaceTab === 'all' || workspaceTab === 'billing'
+                    workspaceTab === 'all' ||
+                    workspaceTab === 'staff-workspace' ||
+                    workspaceTab === 'staff-payslips'
                       ? 'block'
                       : 'hidden print:block'
                   }
                 >
-                  <OnlineBillingPaymentsSection
-                    billItems={billItems}
-                    setBillItems={setBillItems}
-                    billSectionRef={billSectionRef}
-                  />
-                </div>
-                <div
-                  className={
-                    workspaceTab === 'all' || workspaceTab === 'staff-payroll'
-                      ? 'block'
-                      : 'hidden print:block'
-                  }
-                >
-                  <AdminStaffPayrollSection />
-                </div>
-                <div
-                  className={
-                    workspaceTab === 'all' || workspaceTab === 'stocks'
-                      ? 'block'
-                      : 'hidden print:block'
-                  }
-                >
-                  <StocksAssetsSection />
-                </div>
-                <div
-                  className={
-                    workspaceTab === 'all' || workspaceTab === 'nalavariyam-register'
-                      ? 'block'
-                      : 'hidden print:block'
-                  }
-                >
-                  <NalavariyamTrackerSection />
+                  <StaffAttendancePayslipSection />
                 </div>
               </>
             )}
+
+            <ReviewsSection />
+            <ContactSection />
           </>
         )}
-
-        <ReviewsSection />
-        <ContactSection />
       </main>
 
-      <Footer />
-      <FloatingWhatsApp />
+      {!isAdminSessionActive && <Footer />}
+      {!isAdminSessionActive && <FloatingWhatsApp />}
       <LoginModal />
     </div>
   );

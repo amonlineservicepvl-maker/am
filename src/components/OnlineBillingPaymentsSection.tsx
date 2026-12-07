@@ -3,6 +3,7 @@ import {
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardList,
   Cloud,
   Copy,
@@ -18,6 +19,7 @@ import {
   QrCode,
   ReceiptText,
   Save,
+  Search,
   ShieldCheck,
   Trash2,
   Upload,
@@ -346,10 +348,46 @@ export function OnlineBillingPaymentsSection({
   const [autoTriggerSms, setAutoTriggerSms] = useState(true);
   const [billNotes, setBillNotes] = useState('');
 
-  const [selectedServiceToAdd, setSelectedServiceToAdd] = useState(
-    ALL_BILLABLE_SERVICES[0].items[0]
+  const [serviceSearchQuery, setServiceSearchQuery] = useState('');
+  const [servicePickerOpen, setServicePickerOpen] = useState(false);
+  const [servicePickerIndex, setServicePickerIndex] = useState(0);
+  const servicePickerRef = useRef<HTMLDivElement | null>(null);
+  const [activeRowPickerId, setActiveRowPickerId] = useState<string | null>(null);
+
+  const flattenedBillableServices = useMemo(
+    () =>
+      ALL_BILLABLE_SERVICES.flatMap((group) =>
+        group.items.map((name) => ({ group: group.group, name }))
+      ),
+    []
   );
-  const [customServiceName, setCustomServiceName] = useState('');
+
+  const filteredServiceOptions = useMemo(() => {
+    const q = serviceSearchQuery.trim().toLowerCase();
+    if (!q) return flattenedBillableServices;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return flattenedBillableServices.filter((opt) => {
+      const hay = `${opt.name} ${opt.group}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [flattenedBillableServices, serviceSearchQuery]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        servicePickerRef.current &&
+        !servicePickerRef.current.contains(event.target as Node)
+      ) {
+        setServicePickerOpen(false);
+      }
+      const targetEl = event.target as HTMLElement | null;
+      if (!targetEl?.closest('[data-row-service-picker="true"]')) {
+        setActiveRowPickerId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
   const [billError, setBillError] = useState<string | null>(null);
   const [printBlockedNotice, setPrintBlockedNotice] = useState(false);
   const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState<string | null>(null);
@@ -1226,7 +1264,7 @@ export function OnlineBillingPaymentsSection({
     <section
       id="billing"
       ref={billSectionRef}
-      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-blue-50/50 via-[#F7F8FF] to-violet-50/40 py-14 sm:py-20 print:overflow-visible print:border-none print:bg-white print:py-0"
+      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-blue-50/50 via-[#F7F8FF] to-violet-50/40 py-6 sm:py-8 print:overflow-visible print:border-none print:bg-white print:py-0"
     >
       <div
         aria-hidden="true"
@@ -1601,34 +1639,113 @@ export function OnlineBillingPaymentsSection({
               </div>
             </div>
 
-            {/* Add Service Selector */}
-            <div className="mt-5 border-t border-slate-200 pt-4">
+            {/* Click-and-Type Searchable Service Selector */}
+            <div ref={servicePickerRef} className="relative mt-5 border-t border-slate-200 pt-4">
               <label
-                htmlFor="add-service-select"
+                htmlFor="add-service-combobox"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Add Service to Bill
+                Select or Type Customer Service
               </label>
               <div className="mt-1.5 flex gap-2">
-                <select
-                  id="add-service-select"
-                  value={selectedServiceToAdd}
-                  onChange={(e) => setSelectedServiceToAdd(e.target.value)}
-                  className="block min-h-[42px] min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                >
-                  {ALL_BILLABLE_SERVICES.map((group) => (
-                    <optgroup key={group.group} label={group.group}>
-                      {group.items.map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="add-service-combobox"
+                    type="text"
+                    role="combobox"
+                    aria-expanded={servicePickerOpen}
+                    aria-autocomplete="list"
+                    aria-controls="billing-service-listbox"
+                    value={serviceSearchQuery}
+                    onFocus={() => {
+                      setServicePickerOpen(true);
+                      setServicePickerIndex(0);
+                    }}
+                    onClick={() => setServicePickerOpen(true)}
+                    onChange={(e) => {
+                      setServiceSearchQuery(e.target.value);
+                      setServicePickerOpen(true);
+                      setServicePickerIndex(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setServicePickerOpen(true);
+                        setServicePickerIndex((prev) =>
+                          filteredServiceOptions.length > 0
+                            ? Math.min(prev + 1, filteredServiceOptions.length - 1)
+                            : 0
+                        );
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setServicePickerIndex((prev) => Math.max(prev - 1, 0));
+                      } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (
+                          servicePickerOpen &&
+                          filteredServiceOptions[servicePickerIndex] &&
+                          serviceSearchQuery.trim().length > 0
+                        ) {
+                          handleAddService(filteredServiceOptions[servicePickerIndex].name);
+                          setServiceSearchQuery('');
+                          setServicePickerOpen(false);
+                        } else if (serviceSearchQuery.trim()) {
+                          handleAddService(serviceSearchQuery.trim());
+                          setServiceSearchQuery('');
+                          setServicePickerOpen(false);
+                        }
+                      } else if (e.key === 'Escape') {
+                        setServicePickerOpen(false);
+                      }
+                    }}
+                    placeholder="Click to choose or type service (e.g. PAN, Aadhaar, Patta, Xerox, EB...)"
+                    className="block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-14 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                  <div className="absolute inset-y-0 right-1.5 flex items-center gap-0.5">
+                    {serviceSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setServiceSearchQuery('');
+                          setServicePickerOpen(true);
+                        }}
+                        aria-label="Clear service search"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setServicePickerOpen((prev) => !prev)}
+                      aria-label="Toggle service list"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    >
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          servicePickerOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => handleAddService(selectedServiceToAdd)}
+                  onClick={() => {
+                    const trimmed = serviceSearchQuery.trim();
+                    if (trimmed) {
+                      handleAddService(trimmed);
+                      setServiceSearchQuery('');
+                      setServicePickerOpen(false);
+                    } else {
+                      setServicePickerOpen(true);
+                    }
+                  }}
                   className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1636,80 +1753,184 @@ export function OnlineBillingPaymentsSection({
                 </button>
               </div>
 
-              <div className="mt-2.5 flex gap-2">
-                <input
-                  type="text"
-                  value={customServiceName}
-                  onChange={(e) => setCustomServiceName(e.target.value)}
-                  placeholder="Or type custom service / consumer no..."
-                  aria-label="Custom service description"
-                  className="block min-h-[40px] min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (customServiceName.trim()) {
-                      handleAddService(customServiceName.trim());
-                      setCustomServiceName('');
-                    }
-                  }}
-                  className="inline-flex min-h-[40px] items-center rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+              {servicePickerOpen && (
+                <div
+                  id="billing-service-listbox"
+                  role="listbox"
+                  className="absolute right-0 left-0 z-30 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-indigo-200 bg-white shadow-xl ring-1 ring-slate-900/5"
                 >
-                  Add Custom
-                </button>
-              </div>
+                  {serviceSearchQuery.trim() &&
+                    !filteredServiceOptions.some(
+                      (opt) =>
+                        opt.name.toLowerCase() === serviceSearchQuery.trim().toLowerCase()
+                    ) && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleAddService(serviceSearchQuery.trim());
+                          setServiceSearchQuery('');
+                          setServicePickerOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 border-b border-indigo-100 bg-blue-50/70 px-3.5 py-2.5 text-left text-xs font-semibold text-blue-900 hover:bg-blue-100/80"
+                      >
+                        <span className="truncate">
+                          Add custom service: &ldquo;{serviceSearchQuery.trim()}&rdquo;
+                        </span>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-blue-700" aria-hidden="true" />
+                      </button>
+                    )}
+
+                  {filteredServiceOptions.length === 0 ? (
+                    <p className="px-3.5 py-3 text-xs text-slate-500">
+                      No matching preset service. Click above or press Enter to add it directly.
+                    </p>
+                  ) : (
+                    filteredServiceOptions.map((option, idx) => {
+                      const showGroupHeader =
+                        idx === 0 || filteredServiceOptions[idx - 1].group !== option.group;
+                      const isHighlighted = idx === servicePickerIndex;
+                      return (
+                        <div key={`${option.group}-${option.name}`}>
+                          {showGroupHeader && (
+                            <div className="sticky top-0 border-y border-slate-100 bg-slate-50/95 px-3.5 py-1 text-[11px] font-bold text-slate-600 backdrop-blur-xs">
+                              {option.group}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={isHighlighted}
+                            onMouseEnter={() => setServicePickerIndex(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleAddService(option.name);
+                              setServiceSearchQuery('');
+                              setServicePickerOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition-colors ${
+                              isHighlighted
+                                ? 'bg-indigo-50 font-semibold text-indigo-950'
+                                : 'text-slate-800 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="truncate">{option.name}</span>
+                            <Plus
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isHighlighted ? 'text-indigo-600' : 'text-slate-400'
+                              }`}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Inline Editable Line Items */}
+            {/* Inline Editable Line Items (Click & Type Service Autocomplete on Every Row) */}
             <div className="mt-4 space-y-2">
               {billItems.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
-                  No services added yet. Add services above or from the directory.
+                  No services added yet. Click above to search or type any customer service.
                 </p>
               ) : (
-                billItems.map((row) => (
-                  <div
-                    key={row.id}
-                    className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:flex-row sm:items-center"
-                  >
-                    <input
-                      type="text"
-                      value={row.name}
-                      onChange={(e) => handleUpdateItemName(row.id, e.target.value)}
-                      aria-label="Edit service name"
-                      className="min-h-[36px] min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-700 focus:outline-none"
-                    />
-                    <div className="flex items-center justify-between gap-2 sm:justify-end shrink-0">
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={1}
-                          value={row.qty}
-                          onChange={(e) => handleUpdateQty(row.id, e.target.value)}
-                          aria-label={`Quantity for ${row.name}`}
-                          className="min-h-[36px] w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
-                        />
+                billItems.map((row) => {
+                  const isRowOpen = activeRowPickerId === row.id;
+                  const rowQuery = row.name.trim().toLowerCase();
+                  const rowSuggestions = isRowOpen
+                    ? flattenedBillableServices
+                        .filter((opt) =>
+                          rowQuery
+                            ? `${opt.name} ${opt.group}`.toLowerCase().includes(rowQuery)
+                            : true
+                        )
+                        .slice(0, 12)
+                    : [];
+
+                  return (
+                    <div
+                      key={row.id}
+                      className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:flex-row sm:items-center"
+                    >
+                      <div
+                        data-row-service-picker="true"
+                        className="relative min-w-0 flex-1"
+                      >
                         <input
                           type="text"
-                          inputMode="decimal"
-                          value={row.rate}
-                          onChange={(e) => handleUpdateRate(row.id, e.target.value)}
-                          placeholder="₹ Rate"
-                          aria-label={`Rate in Rupees for ${row.name}`}
-                          className="min-h-[36px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-right text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                          value={row.name}
+                          onFocus={() => setActiveRowPickerId(row.id)}
+                          onClick={() => setActiveRowPickerId(row.id)}
+                          onChange={(e) => {
+                            handleUpdateItemName(row.id, e.target.value);
+                            setActiveRowPickerId(row.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape' || e.key === 'Enter') {
+                              setActiveRowPickerId(null);
+                            }
+                          }}
+                          placeholder="Click & type service name..."
+                          aria-label="Edit service name"
+                          className="min-h-[36px] w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-700 focus:outline-none"
                         />
+                        {isRowOpen && rowSuggestions.length > 0 && (
+                          <div className="absolute right-0 left-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-indigo-200 bg-white shadow-lg ring-1 ring-slate-900/5">
+                            {rowSuggestions.map((opt) => (
+                              <button
+                                key={`${row.id}-${opt.group}-${opt.name}`}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  handleUpdateItemName(row.id, opt.name);
+                                  setActiveRowPickerId(null);
+                                }}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-800 hover:bg-indigo-50 hover:text-indigo-950"
+                              >
+                                <span className="truncate font-medium">{opt.name}</span>
+                                <span className="shrink-0 text-[10px] text-slate-400">
+                                  {opt.group}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(row.id)}
-                        aria-label={`Remove ${row.name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
+                      <div className="flex items-center justify-between gap-2 sm:justify-end shrink-0">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            value={row.qty}
+                            onChange={(e) => handleUpdateQty(row.id, e.target.value)}
+                            aria-label={`Quantity for ${row.name}`}
+                            className="min-h-[36px] w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={row.rate}
+                            onChange={(e) => handleUpdateRate(row.id, e.target.value)}
+                            placeholder="₹ Rate"
+                            aria-label={`Rate in Rupees for ${row.name}`}
+                            className="min-h-[36px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-right text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(row.id)}
+                          aria-label={`Remove ${row.name}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 
