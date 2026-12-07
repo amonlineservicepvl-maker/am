@@ -1,0 +1,255 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100vh;
+    overflow-x: clip;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-padding-top: 5rem;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+@keyframes floatOrbSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(20px, -18px, 0) scale(1.06);
+  }
+}
+
+@keyframes floatOrbReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-20px, 16px, 0) scale(0.95);
+  }
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes gradientFlow {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.animate-orb-slow {
+  animation: floatOrbSlow 14s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-orb-reverse {
+  animation: floatOrbReverse 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-float-gentle {
+  animation: floatGentle 6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-gradient-flow {
+  background-size: 200% 200%;
+  animation: gradientFlow 8s ease infinite;
+}
+
+/* Apple-style Frosted Glass & SaaS Surfaces */
+.glass-surface {
+  background: rgba(255, 255, 255, 0.80);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+
+.glass-nav {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(248, 250, 255, 0.78));
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 -1px 0 rgba(129, 140, 248, 0.16),
+    0 10px 32px -12px rgba(30, 27, 75, 0.12);
+}
+
+.glass-card-light {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.78));
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 18px 44px -22px rgba(49, 46, 129, 0.22);
+}
+
+.glass-apple {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(248, 250, 255, 0.76));
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 20px 50px -20px rgba(79, 70, 229, 0.24),
+    0 4px 16px -4px rgba(15, 23, 42, 0.06);
+}
+
+.glass-saas-panel {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.88));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 14px 36px -18px rgba(30, 41, 59, 0.16);
+}
+
+.bg-mesh-aurora {
+  background-image:
+    radial-gradient(ellipse 70% 55% at 10% 10%, rgba(124, 58, 237, 0.16), transparent 60%),
+    radial-gradient(ellipse 60% 50% at 90% 12%, rgba(6, 182, 212, 0.14), transparent 58%),
+    radial-gradient(ellipse 55% 45% at 85% 88%, rgba(236, 72, 153, 0.12), transparent 58%),
+    radial-gradient(ellipse 50% 45% at 12% 90%, rgba(59, 130, 246, 0.12), transparent 60%);
+}
+
+/* Crisp custom scrollbars for SaaS horizontal pills & tables */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 8mm;
+  }
+
+  html,
+  body,
+  #root,
+  main,
+  #billing,
+  #staff-workspace,
+  #staff-payroll {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* When printing a customer bill, hide staff & payroll sections */
+  body:not(.printing-payslip) section[data-payslip-active] {
+    display: none !important;
+  }
+
+  /* When printing a salary pay slip, hide everything except the active payslip modal */
+  body.printing-payslip header,
+  body.printing-payslip footer,
+  body.printing-payslip main > section:not([data-payslip-active="true"]) {
+    display: none !important;
+  }
+
+  #printable-payslip-modal,
+  #printable-payslip-sheet,
+  #printable-payslip-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-payslip-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  #printable-bill-sheet,
+  #printable-bill-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-bill-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  #printable-bill-sheet .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #printable-bill-sheet.thermal-receipt,
+  #printable-bill-sheet.thermal-receipt-80 {
+    width: 74mm !important;
+    max-width: 74mm !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    border: 1px dashed #94a3b8 !important;
+    border-radius: 0 !important;
+    font-size: 11px !important;
+  }
+
+  #printable-bill-sheet.thermal-receipt-58 {
+    width: 52mm !important;
+    max-width: 52mm !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    border: 1px dashed #94a3b8 !important;
+    border-radius: 0 !important;
+    font-size: 9.5px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
