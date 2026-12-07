@@ -52,6 +52,7 @@ export function LoginModal() {
     isAdmin,
     isStaff,
     isFirebaseShopOwner,
+    isUnverifiedFirebaseOwner,
     shopAdminUsername,
     shopAuthSetupRequired,
     staffConfigured,
@@ -78,6 +79,9 @@ export function LoginModal() {
     clearAuthError,
     setupShopAdminCredentials,
     signInWithShopCredentials,
+    signInWithGoogle,
+    connectCloudOwnerSync,
+    sendShopOwnerVerificationEmail,
     signInWithStaffCredentials,
     signInWithMobileCustomer,
     sendCustomerPhoneOtp,
@@ -163,6 +167,7 @@ export function LoginModal() {
   const [showQuickMobileFallback, setShowQuickMobileFallback] = useState(false);
 
   const [localError, setLocalError] = useState<string | null>(null);
+  const [ownerVerifyNotice, setOwnerVerifyNotice] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [otpResentNotice, setOtpResentNotice] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
@@ -2036,9 +2041,28 @@ export function LoginModal() {
                 <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950">
                   <p className="font-semibold">
                     {isFirebaseShopOwner
-                      ? `Admin Portal is unlocked for ${SHOP_OWNER_EMAIL} (Cloud Sync).`
-                      : `Admin Portal is unlocked for ${shopAdminUsername ?? 'Shop Admin'}.`}
+                      ? `Admin Portal is unlocked for ${SHOP_OWNER_EMAIL} (Firestore Cloud Sync Active).`
+                      : `Admin Portal is unlocked for ${shopAdminUsername ?? 'Shop Admin'}. Connect Shop Owner Google/Email sign-in below to save bills directly to Firestore.`}
                   </p>
+                  {!isFirebaseShopOwner && (
+                    <button
+                      type="button"
+                      disabled={signingIn}
+                      onClick={async () => {
+                        const ok = await connectCloudOwnerSync();
+                        if (ok) closeLoginModal();
+                      }}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                      </svg>
+                      <span>Connect Firestore Cloud via Google ({SHOP_OWNER_EMAIL})</span>
+                    </button>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -2515,6 +2539,23 @@ export function LoginModal() {
                           {shopAuthStatusLoading ? 'Checking Server...' : 'Retry Server Connection'}
                         </span>
                       </button>
+
+                      <div className="border-t border-amber-200 pt-2.5">
+                        <button
+                          type="button"
+                          disabled={signingIn}
+                          onClick={() => void signInWithGoogle('shop')}
+                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                          </svg>
+                          <span>Sign in with Google ({SHOP_OWNER_EMAIL})</span>
+                        </button>
+                      </div>
                     </div>
                   ) : shopAuthSetupRequired ? (
                     <form
@@ -2615,99 +2656,140 @@ export function LoginModal() {
                       </button>
                     </form>
                   ) : (
-                    <form
-                      onSubmit={(e) => void handleShopCredentialLogin(e)}
-                      noValidate
-                      className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
-                    >
-                      <div className="flex items-center gap-2">
-                        <KeyRound
-                          className="h-4 w-4 text-rose-700 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <p className="text-xs font-bold text-slate-900">
-                          Admin Username &amp; Password Login
-                        </p>
-                      </div>
+                    <div className="space-y-3">
+                      <form
+                        onSubmit={(e) => void handleShopCredentialLogin(e)}
+                        noValidate
+                        className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
+                      >
+                        <div className="flex items-center gap-2">
+                          <KeyRound
+                            className="h-4 w-4 text-rose-700 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <p className="text-xs font-bold text-slate-900">
+                            Admin Username / Owner Email Login
+                          </p>
+                        </div>
 
-                      <div>
-                        <label
-                          htmlFor="shop-login-username"
-                          className="block text-[11px] font-semibold text-slate-700"
-                        >
-                          Admin Username <span className="text-red-600">*</span>
-                        </label>
-                        <input
-                          id="shop-login-username"
-                          type="text"
-                          autoComplete="username"
-                          value={shopUsername}
-                          onChange={(e) => setShopUsername(e.target.value)}
-                          placeholder="Enter admin username"
-                          className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
+                        <div>
                           <label
-                            htmlFor="shop-login-password"
+                            htmlFor="shop-login-username"
                             className="block text-[11px] font-semibold text-slate-700"
                           >
-                            Admin Password <span className="text-red-600">*</span>
+                            Admin Username or Owner Email <span className="text-red-600">*</span>
                           </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLocalError(null);
-                              clearAuthError();
-                              setPasswordResetSuccessNote(null);
-                              setAdminForgotMethod('current');
-                              setAdminResetStep('verify');
-                            }}
-                            className="text-[11px] font-semibold text-rose-700 hover:underline"
-                          >
-                            Change / Forgot Password?
-                          </button>
-                        </div>
-                        <div className="relative mt-1">
                           <input
-                            id="shop-login-password"
-                            type={showShopPassword ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            value={shopPassword}
-                            onChange={(e) => setShopPassword(e.target.value)}
-                            placeholder="Enter admin password"
-                            className="block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
+                            id="shop-login-username"
+                            type="text"
+                            autoComplete="username"
+                            value={shopUsername}
+                            onChange={(e) => setShopUsername(e.target.value)}
+                            placeholder={`Enter admin username or ${SHOP_OWNER_EMAIL}`}
+                            className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
                           />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="shop-login-password"
+                              className="block text-[11px] font-semibold text-slate-700"
+                            >
+                              Admin Password <span className="text-red-600">*</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLocalError(null);
+                                clearAuthError();
+                                setPasswordResetSuccessNote(null);
+                                setAdminForgotMethod('current');
+                                setAdminResetStep('verify');
+                              }}
+                              className="text-[11px] font-semibold text-rose-700 hover:underline"
+                            >
+                              Change / Forgot Password?
+                            </button>
+                          </div>
+                          <div className="relative mt-1">
+                            <input
+                              id="shop-login-password"
+                              type={showShopPassword ? 'text' : 'password'}
+                              autoComplete="current-password"
+                              value={shopPassword}
+                              onChange={(e) => setShopPassword(e.target.value)}
+                              placeholder="Enter admin password"
+                              className="block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowShopPassword((prev) => !prev)}
+                              aria-label={
+                                showShopPassword ? 'Hide password' : 'Show password'
+                              }
+                              className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-800"
+                            >
+                              {showShopPassword ? (
+                                <EyeOff className="h-4 w-4" aria-hidden="true" />
+                              ) : (
+                                <Eye className="h-4 w-4" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={signingIn}
+                          className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-600 to-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:from-amber-700 hover:to-rose-700 disabled:opacity-60"
+                        >
+                          <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>
+                            {signingIn ? 'Verifying Admin Portal...' : 'Sign In to Admin Portal'}
+                          </span>
+                        </button>
+                      </form>
+
+                      {isUnverifiedFirebaseOwner && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+                          <p className="font-semibold">
+                            Email verification required for Firestore cloud sync
+                          </p>
                           <button
                             type="button"
-                            onClick={() => setShowShopPassword((prev) => !prev)}
-                            aria-label={
-                              showShopPassword ? 'Hide password' : 'Show password'
-                            }
-                            className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-800"
+                            onClick={async () => {
+                              const res = await sendShopOwnerVerificationEmail();
+                              setOwnerVerifyNotice(res.message);
+                            }}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100/70"
                           >
-                            {showShopPassword ? (
-                              <EyeOff className="h-4 w-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="h-4 w-4" aria-hidden="true" />
-                            )}
+                            <MailCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Send Verification Email</span>
                           </button>
+                          {ownerVerifyNotice && (
+                            <p className="text-[11px] text-emerald-900 font-medium">
+                              {ownerVerifyNotice}
+                            </p>
+                          )}
                         </div>
-                      </div>
+                      )}
 
                       <button
-                        type="submit"
+                        type="button"
                         disabled={signingIn}
-                        className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-600 to-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:from-amber-700 hover:to-rose-700 disabled:opacity-60"
+                        onClick={() => void signInWithGoogle('shop')}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:border-indigo-300 hover:bg-slate-50 disabled:opacity-60"
                       >
-                        <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          {signingIn ? 'Verifying Admin Portal...' : 'Sign In to Admin Portal'}
-                        </span>
+                        <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                          <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                          <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                        </svg>
+                        <span>Sign in with Google (Firestore Cloud Sync)</span>
                       </button>
-                    </form>
+                    </div>
                   )}
                 </div>
               )}

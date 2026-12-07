@@ -9,7 +9,11 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FilePlus2,
+  Lock,
+  MailCheck,
   MessageCircle,
   MessageSquare,
   Pencil,
@@ -35,10 +39,12 @@ import {
   useState,
   type ChangeEvent,
   type Dispatch,
+  type FormEvent,
   type RefObject,
   type SetStateAction,
 } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
+import { SHOP_OWNER_EMAIL } from '../firebase';
 import { AnimatedCounter } from './MotionPrimitives';
 import {
   ALL_BILLABLE_SERVICES,
@@ -63,6 +69,7 @@ import {
   clearLegacyLocalCreditsAndBills,
   deleteCustomerCreditInFirestore,
   deleteSavedBillInFirestore,
+  formatFriendlyFirestoreBillError,
   loadLegacyLocalCreditsAndBills,
   sanitizeBillDocId,
   subscribeToCustomerCredits,
@@ -156,8 +163,15 @@ export function OnlineBillingPaymentsSection({
     isAdmin,
     isStaff,
     isFirebaseShopOwner,
+    isUnverifiedFirebaseOwner,
     shopBearerToken,
     shopAdminUsername,
+    signingIn,
+    authError,
+    clearAuthError,
+    connectCloudOwnerSync,
+    signInShopOwnerWithEmailPassword,
+    sendShopOwnerVerificationEmail,
     openLoginModal,
   } = useShopAuth();
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
@@ -169,6 +183,7 @@ export function OnlineBillingPaymentsSection({
   const [customerRequests, setCustomerRequests] = useState<ServiceRequestRecord[]>([]);
   const [serviceEnquiries, setServiceEnquiries] = useState<ServiceEnquiryRecord[]>([]);
   const [isSavingBill, setIsSavingBill] = useState(false);
+  const savingBillLockRef = useRef(false);
   const [confirmDeleteCreditPhone, setConfirmDeleteCreditPhone] = useState<string | null>(null);
   const [editingCreditPhone, setEditingCreditPhone] = useState<string | null>(null);
   const [editCreditName, setEditCreditName] = useState('');
@@ -179,6 +194,18 @@ export function OnlineBillingPaymentsSection({
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Inline Shop Owner Firebase Cloud Sign-In state (preserves bill draft while connecting)
+  const [showOwnerCloudPanel, setShowOwnerCloudPanel] = useState(false);
+  const [ownerCloudEmail, setOwnerCloudEmail] = useState(SHOP_OWNER_EMAIL);
+  const [ownerCloudPassword, setOwnerCloudPassword] = useState('');
+  const [showOwnerCloudPassword, setShowOwnerCloudPassword] = useState(false);
+  const [ownerCloudStatusMsg, setOwnerCloudStatusMsg] = useState<string | null>(null);
+
+  // Duplicate bill recovery & Saved Bills History search / viewer modal
+  const [duplicateConflictBillNo, setDuplicateConflictBillNo] = useState<string | null>(null);
+  const [billHistorySearch, setBillHistorySearch] = useState('');
+  const [viewingBill, setViewingBill] = useState<SavedBillRecord | null>(null);
 
   const smsAnchorRef = useRef<HTMLAnchorElement | null>(null);
   const migratedLegacyRef = useRef(false);
@@ -344,6 +371,7 @@ export function OnlineBillingPaymentsSection({
   const [paymentMode, setPaymentMode] = useState<string>(PAYMENT_MODES[0]);
   const [paymentStatus, setPaymentStatus] = useState<string>(PAYMENT_STATUSES[0]);
   const [discountAmount, setDiscountAmount] = useState('');
+  const [gstRateInput, setGstRateInput] = useState('0');
   const [redeemCreditsInput, setRedeemCreditsInput] = useState('');
   const [autoTriggerSms, setAutoTriggerSms] = useState(true);
   const [billNotes, setBillNotes] = useState('');
@@ -394,6 +422,7 @@ export function OnlineBillingPaymentsSection({
   const [savedFeedback, setSavedFeedback] = useState<{
     billNo: string;
     wasUpdated: boolean;
+    savedToFirestore: boolean;
     phone: string;
     name: string;
     netPayable: number;
@@ -472,6 +501,7 @@ export function OnlineBillingPaymentsSection({
         hasPricedItem = true;
       }
     }
+    subtotal = Number(subtotal.toFixed(2));
 
     const parsedDiscount = Math.max(0, Number.parseFloat(discountAmount) || 0);
     const availableCredits = matchedCustomer?.pointsBalance ?? 0;
@@ -481,8 +511,11 @@ export function OnlineBillingPaymentsSection({
     );
     const creditsRedeemed = Math.min(requestedRedeem, availableCredits, subtotal);
 
-    const totalDiscountOnBill = parsedDiscount + creditsRedeemed;
-    const netPayable = Math.max(0, subtotal - totalDiscountOnBill);
+    const totalDiscountOnBill = Number((parsedDiscount + creditsRedeemed).toFixed(2));
+    const taxableAmount = Math.max(0, Number((subtotal - totalDiscountOnBill).toFixed(2)));
+    const gstRate = Math.min(100, Math.max(0, Number.parseFloat(gstRateInput) || 0));
+    const gstAmount = Number(((taxableAmount * gstRate) / 100).toFixed(2));
+    const netPayable = Math.max(0, Number((taxableAmount + gstAmount).toFixed(2)));
     const creditsEarned = Math.floor(netPayable / 100);
     const projectedCreditsBalance = availableCredits - creditsRedeemed + creditsEarned;
 
@@ -491,13 +524,16 @@ export function OnlineBillingPaymentsSection({
       hasPricedItem,
       discount: parsedDiscount,
       totalDiscountOnBill,
+      taxableAmount,
+      gstRate,
+      gstAmount,
       availableCredits,
       creditsRedeemed,
       netPayable,
       creditsEarned,
       projectedCreditsBalance,
     };
-  }, [billItems, discountAmount, matchedCustomer, redeemCreditsInput]);
+  }, [billItems, discountAmount, gstRateInput, matchedCustomer, redeemCreditsInput]);
 
   // Official NPCI UPI payment URI encoded directly into QR & tappable mobile Pay button
   const upiPayHref = useMemo(() => {
@@ -618,27 +654,93 @@ export function OnlineBillingPaymentsSection({
     return true;
   };
 
+  const handleOwnerCloudEmailSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setOwnerCloudStatusMsg(null);
+    clearAuthError();
+    const res = await signInShopOwnerWithEmailPassword(ownerCloudEmail, ownerCloudPassword);
+    if (res.ok) {
+      setOwnerCloudPassword('');
+      setShowOwnerCloudPanel(false);
+      setBillError(null);
+      setVaultNotice(`Connected Firestore Cloud Sync (${SHOP_OWNER_EMAIL}). You can save bills permanently now.`);
+    } else if (res.error) {
+      setOwnerCloudStatusMsg(res.error);
+    }
+  };
+
+  const handleOwnerCloudGoogleConnect = async () => {
+    setOwnerCloudStatusMsg(null);
+    clearAuthError();
+    const ok = await connectCloudOwnerSync();
+    if (ok) {
+      setShowOwnerCloudPanel(false);
+      setBillError(null);
+      setVaultNotice(`Connected Firestore Cloud Sync (${SHOP_OWNER_EMAIL}). You can save bills permanently now.`);
+    }
+  };
+
   const persistBill = async (triggerSmsAfterSave: boolean) => {
+    if (savingBillLockRef.current) return;
     if (!validateBeforeSave(triggerSmsAfterSave)) return;
+
+    if (!isFirebaseShopOwner) {
+      setShowOwnerCloudPanel(true);
+      setDuplicateConflictBillNo(null);
+      setBillError(
+        `Please sign in as verified Shop Owner (${SHOP_OWNER_EMAIL}) using Google Sign-in or Owner Email & Password above so your bill is saved permanently in Firebase Firestore.`
+      );
+      return;
+    }
 
     const cleanBillNo = sanitizeBillDocId(billNumber);
     const finalName = customerName.trim() || 'Walk-in Customer';
     const hasValidPhone = /^[6-9]\d{9}$/.test(normalizedCustomerPhone);
 
-    const existingBill = recentBills.find(
-      (b) => b.billNo === (editingBillNo ?? cleanBillNo) || b.billNo === cleanBillNo
-    );
-    const wasUpdated = Boolean(existingBill);
+    const existingBill = recentBills.find((b) => b.billNo === cleanBillNo);
+    const isExplicitEdit = Boolean(editingBillNo && editingBillNo === cleanBillNo);
 
+    savingBillLockRef.current = true;
     setIsSavingBill(true);
     setBillError(null);
+    setDuplicateConflictBillNo(null);
+    setSavedFeedback(null);
 
     try {
+      const billPayload: SavedBillRecord = {
+        billNo: cleanBillNo,
+        date: billDateTime.trim() || getFormattedNow(),
+        customerUid: customerUid.trim(),
+        customerPhone: hasValidPhone ? normalizedCustomerPhone : '',
+        customerName: finalName,
+        paymentMode,
+        paymentStatus,
+        subtotal: billingMath.subtotal,
+        discountAmount,
+        gstRate: billingMath.gstRate,
+        gstAmount: billingMath.gstAmount,
+        redeemCreditsInput,
+        notes: billNotes.trim(),
+        items: billItems.map((row) => ({ ...row, name: row.name.trim() })),
+        itemCount: billItems.length,
+        netPayable: billingMath.netPayable,
+        totalAmount: billingMath.netPayable,
+        pointsEarned: hasValidPhone ? billingMath.creditsEarned : 0,
+        pointsRedeemed: hasValidPhone ? billingMath.creditsRedeemed : 0,
+      };
+
+      // 1. Authoritative permanent write to Firebase Firestore (checks real doc existence + blocks duplicates)
+      const firestoreWriteResult = await upsertSavedBillInFirestore(billPayload, {
+        allowOverwrite: isExplicitEdit,
+      });
+
+      // 2. Update customer credits ledger in Firestore after bill is confirmed saved
       let updatedPoints: number | null = null;
       if (hasValidPhone) {
         const nextMap = { ...customersMap };
 
         if (
+          isExplicitEdit &&
           existingBill &&
           existingBill.customerPhone &&
           nextMap[existingBill.customerPhone]
@@ -663,18 +765,15 @@ export function OnlineBillingPaymentsSection({
           };
           nextMap[existingBill.customerPhone] = revertedRecord;
           if (existingBill.customerPhone !== normalizedCustomerPhone) {
-            if (isFirebaseShopOwner) {
-              await upsertCustomerCreditInFirestore(revertedRecord, true);
-            }
+            await upsertCustomerCreditInFirestore(revertedRecord);
             if (shopBearerToken) {
-              await saveShopCreditOnServer(shopBearerToken, revertedRecord);
+              await saveShopCreditOnServer(shopBearerToken, revertedRecord).catch(() => {});
             }
             saveVaultSectionPatch({ credits: nextMap });
           }
         }
 
         const targetExisting = nextMap[normalizedCustomerPhone];
-        const customerAlreadyExists = Boolean(customersMap[normalizedCustomerPhone]);
         const newPointsBalance = Math.max(
           0,
           (targetExisting?.pointsBalance ?? 0) -
@@ -697,14 +796,9 @@ export function OnlineBillingPaymentsSection({
           lastUpdated: billDateTime,
         };
 
-        if (isFirebaseShopOwner) {
-          await upsertCustomerCreditInFirestore(
-            updatedCustomerRecord,
-            customerAlreadyExists
-          );
-        }
+        await upsertCustomerCreditInFirestore(updatedCustomerRecord);
         if (shopBearerToken) {
-          await saveShopCreditOnServer(shopBearerToken, updatedCustomerRecord);
+          await saveShopCreditOnServer(shopBearerToken, updatedCustomerRecord).catch(() => {});
         }
         nextMap[normalizedCustomerPhone] = updatedCustomerRecord;
         setCustomersMap(nextMap);
@@ -712,35 +806,16 @@ export function OnlineBillingPaymentsSection({
         updatedPoints = newPointsBalance;
       }
 
-      const billPayload: SavedBillRecord = {
-        billNo: cleanBillNo,
-        date: billDateTime.trim() || getFormattedNow(),
-        customerUid: customerUid.trim(),
-        customerPhone: hasValidPhone ? normalizedCustomerPhone : '',
-        customerName: finalName,
-        paymentMode,
-        paymentStatus,
-        discountAmount,
-        redeemCreditsInput,
-        notes: billNotes.trim(),
-        items: billItems.map((row) => ({ ...row, name: row.name.trim() })),
-        itemCount: billItems.length,
-        netPayable: billingMath.netPayable,
-        pointsEarned: hasValidPhone ? billingMath.creditsEarned : 0,
-        pointsRedeemed: hasValidPhone ? billingMath.creditsRedeemed : 0,
-      };
-
-      const billExistsInDb = recentBills.some((b) => b.billNo === cleanBillNo);
       const billWithTs: SavedBillRecord = {
         ...billPayload,
         createdAtMillis: existingBill?.createdAtMillis ?? Date.now(),
       };
-      if (isFirebaseShopOwner) {
-        await upsertSavedBillInFirestore(billPayload, billExistsInDb);
-      }
+
+      // 3. Best-effort mirror to local/server cache (non-blocking — Firestore is authoritative)
       if (shopBearerToken) {
-        await saveShopBillOnServer(shopBearerToken, billWithTs);
+        await saveShopBillOnServer(shopBearerToken, billWithTs).catch(() => {});
       }
+
       const nextBills = [
         billWithTs,
         ...recentBills.filter((row) => row.billNo !== cleanBillNo),
@@ -750,10 +825,12 @@ export function OnlineBillingPaymentsSection({
       setBillNumber(cleanBillNo);
       setEditingBillNo(cleanBillNo);
 
+      // 4. Show success feedback ONLY after Firestore has confirmed the write
       const smsBody = hasValidPhone ? buildSmsMessageText() : null;
       setSavedFeedback({
-        billNo: cleanBillNo,
-        wasUpdated,
+        billNo: firestoreWriteResult.billNo,
+        wasUpdated: firestoreWriteResult.updated,
+        savedToFirestore: true,
         phone: normalizedCustomerPhone,
         name: finalName,
         netPayable: billingMath.netPayable,
@@ -766,11 +843,17 @@ export function OnlineBillingPaymentsSection({
           smsAnchorRef.current?.click();
         }, 80);
       }
-    } catch {
-      setBillError(
-        'Could not save bill to cloud counter. Please check your shop owner sign-in and try again.'
-      );
+    } catch (error) {
+      const diagnosed = formatFriendlyFirestoreBillError(error);
+      setBillError(diagnosed.message);
+      if (diagnosed.isDuplicate && diagnosed.duplicateBillNo) {
+        setDuplicateConflictBillNo(diagnosed.duplicateBillNo);
+      }
+      if (diagnosed.needsOwnerAuth) {
+        setShowOwnerCloudPanel(true);
+      }
     } finally {
+      savingBillLockRef.current = false;
       setIsSavingBill(false);
     }
   };
@@ -785,6 +868,7 @@ export function OnlineBillingPaymentsSection({
     setPaymentMode(saved.paymentMode);
     setPaymentStatus(saved.paymentStatus);
     setDiscountAmount(saved.discountAmount);
+    setGstRateInput(saved.gstRate && saved.gstRate > 0 ? String(saved.gstRate) : '0');
     setRedeemCreditsInput(saved.redeemCreditsInput);
     setBillNotes(saved.notes);
     setBillItems(
@@ -800,7 +884,9 @@ export function OnlineBillingPaymentsSection({
           ]
     );
     setBillError(null);
+    setDuplicateConflictBillNo(null);
     setSavedFeedback(null);
+    setViewingBill(null);
 
     if (billSectionRef.current) {
       billSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -823,7 +909,7 @@ export function OnlineBillingPaymentsSection({
         await deleteCustomerCreditInFirestore(phoneToRemove);
       }
       if (shopBearerToken) {
-        await deleteShopCreditOnServer(shopBearerToken, phoneToRemove);
+        await deleteShopCreditOnServer(shopBearerToken, phoneToRemove).catch(() => {});
       }
       const next = { ...customersMap };
       delete next[phoneToRemove];
@@ -852,15 +938,15 @@ export function OnlineBillingPaymentsSection({
       lastUpdated: getFormattedNow(),
     };
     try {
+      if (isFirebaseShopOwner) {
+        await upsertCustomerCreditInFirestore(updated);
+      }
+      if (shopBearerToken) {
+        await saveShopCreditOnServer(shopBearerToken, updated).catch(() => {});
+      }
       const next = { ...customersMap, [cust.phone]: updated };
       setCustomersMap(next);
       saveVaultSectionPatch({ credits: next });
-      if (isFirebaseShopOwner) {
-        await upsertCustomerCreditInFirestore(updated, true);
-      }
-      if (shopBearerToken) {
-        await saveShopCreditOnServer(shopBearerToken, updated);
-      }
       setEditingCreditPhone(null);
       setVaultNotice(`Updated customer credit record for ${cleanName}.`);
     } catch {
@@ -880,7 +966,7 @@ export function OnlineBillingPaymentsSection({
         await deleteSavedBillInFirestore(billNoToDelete);
       }
       if (shopBearerToken) {
-        await deleteShopBillOnServer(shopBearerToken, billNoToDelete);
+        await deleteShopBillOnServer(shopBearerToken, billNoToDelete).catch(() => {});
       }
       const nextBills = recentBills.filter((b) => b.billNo !== billNoToDelete);
       setRecentBills(nextBills);
@@ -889,11 +975,13 @@ export function OnlineBillingPaymentsSection({
       if (editingBillNo === billNoToDelete) {
         setEditingBillNo(null);
       }
+      if (viewingBill?.billNo === billNoToDelete) {
+        setViewingBill(null);
+      }
       setVaultNotice(`Deleted Bill ${billNoToDelete}.`);
     } catch (err) {
-      setBillError(
-        err instanceof Error ? err.message : 'Unable to delete saved bill right now.'
-      );
+      const diagnosed = formatFriendlyFirestoreBillError(err);
+      setBillError(diagnosed.message);
     }
   };
 
@@ -988,10 +1076,12 @@ export function OnlineBillingPaymentsSection({
     setCustomerName('');
     setCustomerPhone('');
     setDiscountAmount('');
+    setGstRateInput('0');
     setRedeemCreditsInput('');
     setBillNotes('');
     setSavedFeedback(null);
     setBillError(null);
+    setDuplicateConflictBillNo(null);
     setBillItems([
       {
         id: `${Date.now()}`,
@@ -1196,6 +1286,16 @@ export function OnlineBillingPaymentsSection({
     [customersMap]
   );
 
+  const filteredSavedBills = useMemo(() => {
+    const q = billHistorySearch.trim().toLowerCase();
+    if (!q) return recentBills;
+    return recentBills.filter((bill) =>
+      `${bill.billNo} ${bill.customerName} ${bill.customerPhone} ${bill.paymentMode} ${bill.paymentStatus} ${bill.date}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [billHistorySearch, recentBills]);
+
   const combinedShopEnquiries = useMemo(() => {
     type UnifiedShopItem = {
       kind: 'enquiry' | 'request';
@@ -1310,51 +1410,165 @@ export function OnlineBillingPaymentsSection({
               </button>
             </div>
           ) : isAdmin ? (
-            <div className="glass-apple mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200/80 px-4 py-3 text-xs shadow-2xs">
-              <div className="flex flex-wrap items-center gap-2.5">
-                {isFirebaseShopOwner ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 font-bold text-emerald-900">
-                    <Cloud className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                    Cloud Sync Active
+            <div className="mt-4 space-y-3">
+              <div className="glass-apple flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200/80 px-4 py-3 text-xs shadow-2xs">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {isFirebaseShopOwner ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 font-bold text-emerald-900">
+                      <Cloud className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                      Firestore Cloud Sync Active ({SHOP_OWNER_EMAIL})
+                    </span>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100/95 px-2.5 py-1 font-bold text-amber-950">
+                        <Cloud className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                        Firestore Cloud Not Connected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowOwnerCloudPanel((prev) => !prev)}
+                        className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-1 text-[11px] font-bold text-white shadow-2xs transition-colors hover:bg-indigo-800 whitespace-nowrap"
+                      >
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>
+                          {showOwnerCloudPanel
+                            ? 'Hide Cloud Sign-In'
+                            : 'Connect Owner Cloud (Google / Email)'}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/90 border border-slate-200 px-2.5 py-1 font-semibold text-slate-800">
+                    <ShieldCheck className="h-3 w-3 text-blue-700" aria-hidden="true" />
+                    Admin Full Edit &amp; Delete Enabled
                   </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 font-bold text-emerald-900">
-                    <Cloud className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                    Admin Server + Vault Sync Active
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1 rounded-lg bg-white/90 border border-slate-200 px-2.5 py-1 font-semibold text-slate-800">
-                  <ShieldCheck className="h-3 w-3 text-blue-700" aria-hidden="true" />
-                  Admin Full Edit &amp; Delete Enabled
-                </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadFullBackup()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition-colors hover:border-blue-300 hover:bg-blue-50/60 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                    <span>Download Backup (.json)</span>
+                  </button>
+                  <input
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={(e) => void handleRestoreBackupFile(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={restoringBackup}
+                    onClick={() => backupFileInputRef.current?.click()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50/60 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                    <span>{restoringBackup ? 'Restoring...' : 'Restore Backup'}</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadFullBackup()}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition-colors hover:border-blue-300 hover:bg-blue-50/60 whitespace-nowrap"
-                >
-                  <Download className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                  <span>Download Backup (.json)</span>
-                </button>
-                <input
-                  ref={backupFileInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={(e) => void handleRestoreBackupFile(e)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={restoringBackup}
-                  onClick={() => backupFileInputRef.current?.click()}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50/60 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Upload className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                  <span>{restoringBackup ? 'Restoring...' : 'Restore Backup'}</span>
-                </button>
-              </div>
+              {!isFirebaseShopOwner && showOwnerCloudPanel && (
+                <div className="rounded-2xl border border-indigo-200 bg-white/95 p-4 text-xs shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-slate-950">
+                        Connect Shop Owner Firebase Account ({SHOP_OWNER_EMAIL})
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        Sign in once with Google or Shop Owner Email &amp; Password to save all bills permanently to Firestore without losing your current bill.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={signingIn}
+                      onClick={() => void handleOwnerCloudGoogleConnect()}
+                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-indigo-400 hover:bg-indigo-50/40 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                      </svg>
+                      <span>{signingIn ? 'Connecting...' : 'Sign in with Google'}</span>
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => void handleOwnerCloudEmailSubmit(e)}
+                    className="grid grid-cols-1 gap-2 sm:grid-cols-12"
+                  >
+                    <input
+                      type="email"
+                      value={ownerCloudEmail}
+                      onChange={(e) => setOwnerCloudEmail(e.target.value)}
+                      placeholder={SHOP_OWNER_EMAIL}
+                      aria-label="Shop Owner Firebase Email"
+                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-700 focus:outline-none sm:col-span-5"
+                    />
+                    <div className="relative sm:col-span-4">
+                      <input
+                        type={showOwnerCloudPassword ? 'text' : 'password'}
+                        value={ownerCloudPassword}
+                        onChange={(e) => setOwnerCloudPassword(e.target.value)}
+                        placeholder="Firebase owner password"
+                        aria-label="Shop Owner Firebase Password"
+                        className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-9 pl-3 text-xs text-slate-900 focus:border-indigo-700 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowOwnerCloudPassword((prev) => !prev)}
+                        aria-label={showOwnerCloudPassword ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500 hover:text-slate-800"
+                      >
+                        {showOwnerCloudPassword ? (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={signingIn}
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 sm:col-span-3"
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{signingIn ? 'Signing In...' : 'Email Sign-In'}</span>
+                    </button>
+                  </form>
+
+                  {isUnverifiedFirebaseOwner && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                      <span>
+                        Email verification is pending for <strong>{SHOP_OWNER_EMAIL}</strong>.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await sendShopOwnerVerificationEmail();
+                          setOwnerCloudStatusMsg(res.message);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-bold text-amber-950 hover:bg-amber-100"
+                      >
+                        <MailCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Send Verification Email</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {(ownerCloudStatusMsg || authError) && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-950">
+                      {ownerCloudStatusMsg || authError}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -1436,10 +1650,43 @@ export function OnlineBillingPaymentsSection({
             {billError && (
               <div
                 role="alert"
-                className="mt-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                className="mt-4 space-y-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
               >
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{billError}</span>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{billError}</span>
+                </div>
+                {duplicateConflictBillNo && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBillNumber(generateNewBillNumber());
+                        setBillError(null);
+                        setDuplicateConflictBillNo(null);
+                      }}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Generate Next Bill Number</span>
+                    </button>
+                    {recentBills.some((b) => b.billNo === duplicateConflictBillNo) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const found = recentBills.find(
+                            (b) => b.billNo === duplicateConflictBillNo
+                          );
+                          if (found) handleLoadBillForEdit(found);
+                        }}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1 text-[11px] font-bold text-red-900 hover:bg-red-100/60"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Edit Existing {duplicateConflictBillNo}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1934,8 +2181,8 @@ export function OnlineBillingPaymentsSection({
               )}
             </div>
 
-            {/* Discount, External Credit Redemption & Notes */}
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Discount, Optional GST %, & External Credit Redemption */}
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label
                   htmlFor="bill-discount"
@@ -1957,6 +2204,32 @@ export function OnlineBillingPaymentsSection({
                     }
                   }}
                   placeholder="0.00"
+                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="bill-gst-rate"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  GST (%)
+                </label>
+                <input
+                  id="bill-gst-rate"
+                  type="text"
+                  inputMode="decimal"
+                  value={gstRateInput}
+                  onChange={(e) => {
+                    if (
+                      e.target.value === '' ||
+                      /^\d{0,2}(\.\d{0,2})?$/.test(e.target.value) ||
+                      e.target.value === '100'
+                    ) {
+                      setGstRateInput(e.target.value);
+                    }
+                  }}
+                  placeholder="0"
                   className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
                 />
               </div>
@@ -2063,7 +2336,9 @@ export function OnlineBillingPaymentsSection({
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold">
                       Bill {savedFeedback.billNo}{' '}
-                      {savedFeedback.wasUpdated ? 'Updated' : 'Saved'}
+                      {savedFeedback.wasUpdated
+                        ? 'Updated Permanently in Firestore'
+                        : 'Saved Permanently to Firestore'}
                       {savedFeedback.updatedPoints !== null &&
                         ` · Customer Credits Ledger: ${savedFeedback.updatedPoints} pts`}
                     </p>
@@ -2631,6 +2906,14 @@ export function OnlineBillingPaymentsSection({
                             </span>
                           </div>
                         )}
+                        {billingMath.gstAmount > 0 && (
+                          <div className="flex justify-between px-1 text-slate-600">
+                            <span>GST ({billingMath.gstRate}%)</span>
+                            <span className="font-semibold tabular-nums text-slate-900">
+                              + ₹{billingMath.gstAmount.toFixed(2)}
+                            </span>
+                          </div>
+                        )}
                         <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/80 px-4 py-3">
                           <div>
                             <p className="text-[10px] font-bold tracking-wider text-blue-800 uppercase">
@@ -2838,9 +3121,8 @@ export function OnlineBillingPaymentsSection({
           </div>
         </div>
 
-        {/* External Customer Credits Ledger (with Delete) & Editable Saved Bills */}
-        {(savedCustomersList.length > 0 || recentBills.length > 0) && (
-          <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-12 print:hidden">
+        {/* External Customer Credits Ledger (with Delete) & Saved Bills History */}
+        <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-12 print:hidden">
             {savedCustomersList.length > 0 && (
               <div className="glass-apple relative overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.18)] lg:col-span-5">
                 <div
@@ -3115,187 +3397,246 @@ export function OnlineBillingPaymentsSection({
               </div>
             )}
 
-            {recentBills.length > 0 && (
+            <div
+              className={`glass-apple relative overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(16,185,129,0.2)] ${
+                savedCustomersList.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+              }`}
+            >
               <div
-                className={`glass-apple relative overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(16,185,129,0.2)] ${
-                  savedCustomersList.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
-                }`}
-              >
-                <div
-                  className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500"
-                  aria-hidden="true"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <ReceiptText className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-                    <h3 className="font-display text-base font-extrabold text-slate-950">
-                      Saved Bills (Edit, Reprint &amp; Delete)
-                    </h3>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {recentBills.length} saved
-                    </span>
-                  </div>
+                className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500"
+                aria-hidden="true"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <ReceiptText className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                  <h3 className="font-display text-base font-extrabold text-slate-950">
+                    Saved Bills History
+                  </h3>
                 </div>
-
-                {/* Mobile Card List */}
-                <div className="mt-3 space-y-2.5 sm:hidden">
-                  {recentBills.map((bill) => (
-                    <div
-                      key={bill.billNo}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-mono text-xs font-bold tabular-nums text-slate-900">
-                          {bill.billNo}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs text-slate-700">
-                          {bill.customerName} ·{' '}
-                          <span className="font-semibold text-slate-900">
-                            {bill.netPayable > 0
-                              ? `₹${bill.netPayable.toFixed(2)}`
-                              : 'Quoted'}
-                          </span>
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleReprintSavedBill(bill)}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-md bg-slate-900 px-2.5 text-xs font-semibold text-white hover:bg-slate-800"
-                        >
-                          <Printer className="h-3 w-3" aria-hidden="true" />
-                          <span>PDF</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleLoadBillForEdit(bill)}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                        >
-                          <Pencil className="h-3 w-3" aria-hidden="true" />
-                          <span>Edit</span>
-                        </button>
-                        {isAdmin &&
-                          (confirmDeleteBillNo === bill.billNo ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteSavedBill(bill.billNo)}
-                                className="rounded-md bg-rose-700 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteBillNo(null)}
-                                className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700"
-                              >
-                                No
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteBillNo(bill.billNo)}
-                              aria-label={`Delete bill ${bill.billNo}`}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Desktop Table */}
-                <div className="mt-3 hidden overflow-x-auto sm:block">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2 pr-2 font-semibold">Bill No</th>
-                        <th className="py-2 px-2 font-semibold">Customer</th>
-                        <th className="py-2 px-2 text-right font-semibold">Total</th>
-                        <th className="py-2 px-2 font-semibold">Status</th>
-                        <th className="py-2 pl-2 text-right font-semibold">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {recentBills.map((bill) => (
-                        <tr key={bill.billNo}>
-                          <td className="py-2.5 pr-2 font-mono font-semibold tabular-nums text-slate-900">
-                            {bill.billNo}
-                          </td>
-                          <td className="py-2.5 px-2 text-slate-700">
-                            {bill.customerName}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-semibold tabular-nums text-slate-900">
-                            {bill.netPayable > 0
-                              ? `₹${bill.netPayable.toFixed(2)}`
-                              : 'Quoted'}
-                          </td>
-                          <td className="py-2.5 px-2 text-slate-600">
-                            {bill.paymentStatus}
-                          </td>
-                          <td className="py-2.5 pl-2 text-right">
-                            <div className="inline-flex items-center gap-2.5">
-                              <button
-                                type="button"
-                                onClick={() => handleReprintSavedBill(bill)}
-                                className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:underline"
-                              >
-                                <Printer className="h-3 w-3" aria-hidden="true" />
-                                <span>Print / PDF</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleLoadBillForEdit(bill)}
-                                className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
-                              >
-                                <Pencil className="h-3 w-3" aria-hidden="true" />
-                                <span>Edit</span>
-                              </button>
-                              {isAdmin &&
-                                (confirmDeleteBillNo === bill.billNo ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteSavedBill(bill.billNo)}
-                                      className="rounded bg-rose-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800"
-                                    >
-                                      Confirm
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteBillNo(null)}
-                                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteBillNo(bill.billNo)}
-                                    aria-label={`Delete bill ${bill.billNo}`}
-                                    className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"
-                                  >
-                                    <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                    <span>Delete</span>
-                                  </button>
-                                ))}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="text"
+                      value={billHistorySearch}
+                      onChange={(e) => setBillHistorySearch(e.target.value)}
+                      placeholder="Search bill no, name, mobile..."
+                      aria-label="Search saved bills history"
+                      className="min-h-[32px] w-48 sm:w-56 rounded-lg border border-slate-200 bg-white py-1 pr-2.5 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+                  <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                    {filteredSavedBills.length} / {recentBills.length} saved
+                  </span>
                 </div>
               </div>
-            )}
+
+              {filteredSavedBills.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center text-xs text-slate-600">
+                  {recentBills.length === 0
+                    ? 'No saved bills yet. Save a bill above to store it permanently in Firebase Firestore.'
+                    : `No saved bills match "${billHistorySearch.trim()}".`}
+                </div>
+              ) : (
+                <>
+                  {/* Mobile Card List */}
+                  <div className="mt-3 space-y-2.5 sm:hidden">
+                    {filteredSavedBills.map((bill) => (
+                      <div
+                        key={bill.billNo}
+                        className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-bold tabular-nums text-slate-900">
+                              {bill.billNo}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-slate-700">
+                              {bill.customerName}
+                              {bill.customerPhone ? ` · ${bill.customerPhone}` : ''}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {bill.date} · {bill.paymentMode}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-xs font-bold tabular-nums text-slate-900">
+                              {bill.netPayable > 0
+                                ? `₹${bill.netPayable.toFixed(2)}`
+                                : 'Quoted'}
+                            </p>
+                            <p className="text-[10px] font-semibold text-emerald-700">
+                              {bill.paymentStatus}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewingBill(bill)}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-emerald-200 bg-white px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                          >
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                            <span>View</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReprintSavedBill(bill)}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-slate-900 px-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            <Printer className="h-3 w-3" aria-hidden="true" />
+                            <span>PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleLoadBillForEdit(bill)}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                          {isAdmin &&
+                            (confirmDeleteBillNo === bill.billNo ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteSavedBill(bill.billNo)}
+                                  className="rounded-md bg-rose-700 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteBillNo(null)}
+                                  className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteBillNo(bill.billNo)}
+                                aria-label={`Delete bill ${bill.billNo}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="mt-3 hidden overflow-x-auto sm:block">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 pr-2 font-semibold">Bill No &amp; Date</th>
+                          <th className="py-2 px-2 font-semibold">Customer</th>
+                          <th className="py-2 px-2 text-right font-semibold">Total</th>
+                          <th className="py-2 px-2 font-semibold">Payment</th>
+                          <th className="py-2 pl-2 text-right font-semibold">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredSavedBills.map((bill) => (
+                          <tr key={bill.billNo}>
+                            <td className="py-2.5 pr-2">
+                              <p className="font-mono font-semibold tabular-nums text-slate-900">
+                                {bill.billNo}
+                              </p>
+                              <p className="text-[11px] text-slate-500">{bill.date}</p>
+                            </td>
+                            <td className="py-2.5 px-2 text-slate-700">
+                              <p className="font-medium text-slate-900">{bill.customerName}</p>
+                              {bill.customerPhone && (
+                                <p className="text-[11px] tabular-nums text-slate-500">
+                                  {bill.customerPhone}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-semibold tabular-nums text-slate-900">
+                              {bill.netPayable > 0
+                                ? `₹${bill.netPayable.toFixed(2)}`
+                                : 'Quoted'}
+                            </td>
+                            <td className="py-2.5 px-2 text-slate-600">
+                              <p className="font-medium text-slate-800">{bill.paymentStatus}</p>
+                              <p className="text-[11px] text-slate-500 truncate max-w-[140px]">
+                                {bill.paymentMode}
+                              </p>
+                            </td>
+                            <td className="py-2.5 pl-2 text-right">
+                              <div className="inline-flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingBill(bill)}
+                                  className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                                >
+                                  <Eye className="h-3 w-3" aria-hidden="true" />
+                                  <span>View</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReprintSavedBill(bill)}
+                                  className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:underline"
+                                >
+                                  <Printer className="h-3 w-3" aria-hidden="true" />
+                                  <span>Print / PDF</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleLoadBillForEdit(bill)}
+                                  className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline"
+                                >
+                                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                                  <span>Edit</span>
+                                </button>
+                                {isAdmin &&
+                                  (confirmDeleteBillNo === bill.billNo ? (
+                                    <span className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteSavedBill(bill.billNo)}
+                                        className="rounded bg-rose-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteBillNo(null)}
+                                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteBillNo(bill.billNo)}
+                                      aria-label={`Delete bill ${bill.billNo}`}
+                                      className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"
+                                    >
+                                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                      <span>Delete</span>
+                                    </button>
+                                  ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-        )}
 
         {/* All Incoming Customer Service Enquiries & Portal Requests */}
         {combinedShopEnquiries.length > 0 && (
@@ -3515,6 +3856,178 @@ export function OnlineBillingPaymentsSection({
           </div>
         )}
       </div>
+
+      {viewingBill && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="view-saved-bill-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm print:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setViewingBill(null);
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 px-5 py-4 text-white">
+              <div>
+                <p className="text-[11px] font-semibold text-indigo-200">
+                  Saved Firestore Invoice Record
+                </p>
+                <h3
+                  id="view-saved-bill-title"
+                  className="font-display text-lg font-extrabold tabular-nums"
+                >
+                  Bill {viewingBill.billNo}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingBill(null)}
+                aria-label="Close saved bill preview"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 text-xs">
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-4">
+                <div>
+                  <span className="text-[11px] text-slate-500">Customer</span>
+                  <p className="mt-0.5 font-bold text-slate-900">{viewingBill.customerName}</p>
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-500">Mobile</span>
+                  <p className="mt-0.5 font-semibold tabular-nums text-slate-800">
+                    {viewingBill.customerPhone || 'Not provided'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-500">Date &amp; Time</span>
+                  <p className="mt-0.5 font-semibold tabular-nums text-slate-800">
+                    {viewingBill.date || '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-500">Payment</span>
+                  <p className="mt-0.5 font-semibold text-slate-900">
+                    {viewingBill.paymentStatus}
+                  </p>
+                  <p className="text-[11px] text-slate-600">{viewingBill.paymentMode}</p>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="px-3.5 py-2.5 font-semibold">#</th>
+                      <th className="px-3.5 py-2.5 font-semibold">Service / Item</th>
+                      <th className="px-3.5 py-2.5 text-center font-semibold">Qty</th>
+                      <th className="px-3.5 py-2.5 text-right font-semibold">Price</th>
+                      <th className="px-3.5 py-2.5 text-right font-semibold">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {viewingBill.items.map((item, idx) => {
+                      const rateVal = Number.parseFloat(item.rate);
+                      const validRate = !Number.isNaN(rateVal) && rateVal > 0;
+                      return (
+                        <tr key={`${viewingBill.billNo}-${item.id}-${idx}`}>
+                          <td className="px-3.5 py-2.5 tabular-nums text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-semibold text-slate-900">
+                            {item.name}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-center tabular-nums text-slate-700">
+                            {item.qty}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right tabular-nums text-slate-700">
+                            {validRate ? `₹${rateVal.toFixed(2)}` : 'Quoted'}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                            {validRate ? `₹${(item.qty * rateVal).toFixed(2)}` : 'Quoted'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="ml-auto max-w-xs space-y-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
+                <div className="flex justify-between text-slate-600">
+                  <span>Subtotal</span>
+                  <span className="font-semibold tabular-nums text-slate-900">
+                    ₹{(viewingBill.subtotal ?? viewingBill.netPayable).toFixed(2)}
+                  </span>
+                </div>
+                {(Number.parseFloat(viewingBill.discountAmount) > 0 ||
+                  viewingBill.pointsRedeemed > 0) && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>Discount / Credits</span>
+                    <span className="font-semibold tabular-nums">
+                      - ₹
+                      {(
+                        (Number.parseFloat(viewingBill.discountAmount) || 0) +
+                        (viewingBill.pointsRedeemed || 0)
+                      ).toFixed(2)}
+                    </span>
+                  </div>
+                )}
+                {(viewingBill.gstAmount ?? 0) > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>GST ({viewingBill.gstRate ?? 0}%)</span>
+                    <span className="font-semibold tabular-nums text-slate-900">
+                      + ₹{(viewingBill.gstAmount ?? 0).toFixed(2)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-blue-950">
+                  <span>Total Amount</span>
+                  <span className="tabular-nums">
+                    ₹{(viewingBill.totalAmount ?? viewingBill.netPayable).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              {viewingBill.notes && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-700">
+                  <span className="font-bold text-slate-900">Remarks / Ref: </span>
+                  <span>{viewingBill.notes}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  onClick={() => handleLoadBillForEdit(viewingBill)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Load to Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleReprintSavedBill(viewingBill)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Print / Download PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingBill(null)}
+                  className="inline-flex min-h-[38px] items-center rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <BillPrintSizeModal
         open={printModalOpen}

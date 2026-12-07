@@ -261,9 +261,18 @@
           "type": "string",
           "enum": ["Paid", "To Be Paid"]
         },
+        "subtotal": {
+          "type": "number"
+        },
         "discountAmount": {
           "type": "string",
           "maxLength": 20
+        },
+        "gstRate": {
+          "type": "number"
+        },
+        "gstAmount": {
+          "type": "number"
         },
         "redeemCreditsInput": {
           "type": "string",
@@ -280,6 +289,9 @@
           "type": "integer"
         },
         "netPayable": {
+          "type": "number"
+        },
+        "totalAmount": {
           "type": "number"
         },
         "pointsEarned": {

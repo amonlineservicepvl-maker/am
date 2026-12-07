@@ -2,6 +2,8 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   RecaptchaVerifier,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signInWithPopup,
   signInWithRedirect,
@@ -376,6 +378,7 @@ interface ShopAuthContextValue {
   isStaff: boolean;
   shopRole: ShopRole | null;
   isFirebaseShopOwner: boolean;
+  isUnverifiedFirebaseOwner: boolean;
   isPasswordShopOwner: boolean;
   shopBearerToken: string | null;
   shopAdminUsername: string | null;
@@ -416,6 +419,11 @@ interface ShopAuthContextValue {
   refreshShopAuthStatus: () => Promise<boolean>;
   setupShopAdminCredentials: (username: string, password: string) => Promise<boolean>;
   signInWithShopCredentials: (username: string, password: string) => Promise<boolean>;
+  signInShopOwnerWithEmailPassword: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; needsVerification?: boolean; error?: string }>;
+  sendShopOwnerVerificationEmail: () => Promise<{ ok: boolean; message: string }>;
   signInWithStaffCredentials: (username: string, password: string) => Promise<boolean>;
   signInWithGoogle: (intent: LoginTab) => Promise<void>;
   signInWithGoogleRedirect: (intent: LoginTab) => Promise<void>;
@@ -562,6 +570,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
   };
 
   const isFirebaseShopOwner = isShopOwnerUser(user);
+  const isUnverifiedFirebaseOwner = Boolean(
+    user &&
+      !user.emailVerified &&
+      (user.email ?? '').trim().toLowerCase() === SHOP_OWNER_EMAIL
+  );
   const isPasswordShopOwner = Boolean(shopBearerToken && !isFirebaseShopOwner);
   const shopRole: ShopRole | null =
     shopBearerToken && serverShopRole === 'staff'
@@ -591,6 +604,13 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setCustomerProfile(null);
         setProfileLoading(false);
         setAuthError(null);
+      } else if (
+        !nextUser.emailVerified &&
+        (nextUser.email ?? '').trim().toLowerCase() === SHOP_OWNER_EMAIL
+      ) {
+        setAuthError(
+          `Your Shop Owner email (${SHOP_OWNER_EMAIL}) is not yet verified in Firebase. Please verify your email link or sign in with Google to enable Firestore cloud saving.`
+        );
       } else if (!nextUser.emailVerified && !nextUser.phoneNumber) {
         setAuthError('Please sign in with your verified mobile OTP or registered account.');
       } else {
@@ -1628,10 +1648,109 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const signInShopOwnerWithEmailPassword = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; needsVerification?: boolean; error?: string }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      const msg = 'Please enter both your Shop Owner email and password.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+    if (cleanEmail !== SHOP_OWNER_EMAIL) {
+      const msg = `Only the registered Shop Owner email (${SHOP_OWNER_EMAIL}) can unlock Cloud Firestore billing.`;
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+
+    setSigningIn(true);
+    setAuthError(null);
+    setPhoneOtpNeedsSetup(false);
+    setGoogleSignInNeedsNewTab(false);
+    setUnauthorizedDomainHost(null);
+    try {
+      const credential = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      try {
+        await credential.user.reload();
+      } catch {
+        // Ignore reload network hiccup
+      }
+      const refreshedUser = auth.currentUser ?? credential.user;
+      if (!refreshedUser.emailVerified) {
+        const msg = `Signed in as ${SHOP_OWNER_EMAIL}, but email is not verified yet in Firebase. Click "Send Verification Email" or use "Sign in with Google" for instant Firestore sync.`;
+        setAuthError(msg);
+        return { ok: false, needsVerification: true, error: msg };
+      }
+
+      setUser(refreshedUser);
+      setLoginModalOpen(false);
+      setLoginWelcome({
+        visible: true,
+        name: refreshedUser.displayName || 'Shop Owner',
+        roleLabel: 'Admin Portal (Firestore Cloud Sync)',
+      });
+      return { ok: true };
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: string }).code).toLowerCase()
+          : '';
+      let msg = 'Could not sign in with Shop Owner email & password. Please check your credentials and try again.';
+      if (
+        code.includes('invalid-credential') ||
+        code.includes('wrong-password') ||
+        code.includes('user-not-found')
+      ) {
+        msg = `Invalid Firebase password for ${SHOP_OWNER_EMAIL}. If you normally sign in with Google, use "Sign in with Google" or set an Email/Password in Firebase Authentication.`;
+      } else if (code.includes('operation-not-allowed')) {
+        msg =
+          'Email/Password sign-in is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or use "Sign in with Google".';
+      } else if (code.includes('too-many-requests')) {
+        msg = 'Too many sign-in attempts. Please wait a few minutes or sign in with Google.';
+      } else if (code.includes('network-request-failed')) {
+        msg = 'Network error while connecting to Firebase Authentication. Please check your internet connection.';
+      }
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const sendShopOwnerVerificationEmail = async (): Promise<{ ok: boolean; message: string }> => {
+    const current = auth.currentUser;
+    if (!current || (current.email ?? '').trim().toLowerCase() !== SHOP_OWNER_EMAIL) {
+      return {
+        ok: false,
+        message: `Sign in with ${SHOP_OWNER_EMAIL} first to send a verification email.`,
+      };
+    }
+    try {
+      await sendEmailVerification(current);
+      return {
+        ok: true,
+        message: `Verification link sent to ${SHOP_OWNER_EMAIL}. Open the link in your inbox, then refresh or sign in again.`,
+      };
+    } catch {
+      return {
+        ok: false,
+        message:
+          'Could not send verification email right now. You can sign in instantly with Google instead.',
+      };
+    }
+  };
+
   const signInWithShopCredentials = async (
     username: string,
     password: string
   ): Promise<boolean> => {
+    const cleanInput = username.trim();
+    if (cleanInput.toLowerCase() === SHOP_OWNER_EMAIL) {
+      const fbResult = await signInShopOwnerWithEmailPassword(cleanInput, password);
+      return fbResult.ok;
+    }
+
     setSigningIn(true);
     setAuthError(null);
     setPhoneOtpNeedsSetup(false);
@@ -1641,7 +1760,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       const res = await fetch(apiUrl('/api/admin/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify({ username: cleanInput, password }),
       });
       if (!isJsonResponse(res)) {
         setShopServerAvailable(false);
@@ -1669,7 +1788,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       }
       completePasswordShopLogin(
         data.token,
-        data.username || username.trim(),
+        data.username || cleanInput,
         data.role === 'staff' ? 'staff' : 'admin'
       );
       return true;
@@ -1775,6 +1894,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       isStaff,
       shopRole,
       isFirebaseShopOwner,
+      isUnverifiedFirebaseOwner,
       isPasswordShopOwner,
       shopBearerToken,
       shopAdminUsername,
@@ -1821,6 +1941,8 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       refreshShopAuthStatus,
       setupShopAdminCredentials,
       signInWithShopCredentials,
+      signInShopOwnerWithEmailPassword,
+      sendShopOwnerVerificationEmail,
       signInWithStaffCredentials,
       signInWithGoogle,
       signInWithGoogleRedirect,
@@ -1848,6 +1970,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       isStaff,
       shopRole,
       isFirebaseShopOwner,
+      isUnverifiedFirebaseOwner,
       isPasswordShopOwner,
       shopBearerToken,
       shopAdminUsername,

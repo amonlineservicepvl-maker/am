@@ -142,9 +142,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'billNo', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
-          'paymentStatus', 'discountAmount', 'redeemCreditsInput', 'notes',
-          'items', 'itemCount', 'netPayable', 'pointsEarned', 'pointsRedeemed',
-          'createdAtTs', 'updatedAtTs'
+          'paymentStatus', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
+          'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
+          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'createdAtTs', 'updatedAtTs'
         ])
         && data.billNo is string && data.billNo == docId
         && data.billNo.size() >= 1 && data.billNo.size() <= 64
@@ -154,13 +154,17 @@ service cloud.firestore {
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
         && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 80
         && data.paymentStatus is string && data.paymentStatus in ['Paid', 'To Be Paid']
+        && (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0))
         && data.discountAmount is string && data.discountAmount.size() <= 20
+        && (!('gstRate' in data) || (data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 100))
+        && (!('gstAmount' in data) || (data.gstAmount is number && data.gstAmount >= 0))
         && data.redeemCreditsInput is string && data.redeemCreditsInput.size() <= 20
         && data.notes is string && data.notes.size() <= 300
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
         && isValidBillLineItem(data.items[0])
-        && data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 50
+        && data.itemCount is int && data.itemCount == data.items.size()
         && data.netPayable is number && data.netPayable >= 0
+        && (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0))
         && data.pointsEarned is int && data.pointsEarned >= 0
         && data.pointsRedeemed is int && data.pointsRedeemed >= 0
         && data.createdAtTs is timestamp
@@ -449,9 +453,9 @@ service cloud.firestore {
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
-          'paymentStatus', 'discountAmount', 'redeemCreditsInput', 'notes',
-          'items', 'itemCount', 'netPayable', 'pointsEarned', 'pointsRedeemed',
-          'updatedAtTs'
+          'paymentStatus', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
+          'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
+          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'updatedAtTs'
         ]);
       allow delete: if isValidId(billId) && isShopOwner();
     }
