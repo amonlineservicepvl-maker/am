@@ -339,7 +339,7 @@ async function generateThermalPdf(
   );
 
   const qrBlockH = payload.showQr && qrDataUrl ? (isMini58 ? 25 : 29) : 0;
-  const stampBlockH = stampDataUrl ? (isMini58 ? 16 : 20) : 6;
+  const stampBlockH = stampDataUrl ? (isMini58 ? 38 : 48) : 14;
   const notesLines = payload.notes.trim()
     ? (measureDoc.splitTextToSize(`Ref: ${payload.notes.trim()}`, contentWidth) as string[]).length
     : 0;
@@ -525,10 +525,21 @@ async function generateThermalPdf(
   }
 
   if (stampDataUrl) {
-    const stampSize = isMini58 ? 14 : 17;
+    const stampSize = isMini58 ? 26 : 34;
     doc.addImage(stampDataUrl, 'PNG', (pageWidth - stampSize) / 2, y, stampSize, stampSize);
     y += stampSize + 3;
   }
+
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineDashPattern([], 0);
+  const sigHalfW = isMini58 ? 16 : 23;
+  doc.line(pageWidth / 2 - sigHalfW, y + 3, pageWidth / 2 + sigHalfW, y + 3);
+  y += 6.5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(smallFont);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Authorized Signatory', pageWidth / 2, y, { align: 'center' });
+  y += lineH + 1.5;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(smallFont);
@@ -784,8 +795,8 @@ async function generateSheetPdf(
     });
   }
 
-  // Ensure Totals + Footer stay together cleanly
-  const summaryAndFooterH = 52 * scale;
+  // Ensure Totals + Enlarged Stamp & Signature Footer stay together cleanly
+  const summaryAndFooterH = 84 * scale;
   if (y + summaryAndFooterH > heightMm - margin) {
     doc.addPage([widthMm, heightMm], effectiveOrientation);
     y = margin;
@@ -916,31 +927,39 @@ async function generateSheetPdf(
     y + 14.5 * scale
   );
 
-  // Stamp on bottom right
+  // Enlarged Official Shop Seal & Authorized Signature Block on bottom right
+  const stampSize = 32 * scale;
+  const sigWidth = 56 * scale;
+  const sigRightX = widthMm - margin;
+  const sigLeftX = sigRightX - sigWidth;
+  const sigCenterX = sigLeftX + sigWidth / 2;
+
   if (stampDataUrl) {
-    const stampSize = 18 * scale;
     doc.addImage(
       stampDataUrl,
       'PNG',
-      widthMm - margin - stampSize - 4 * scale,
-      y,
+      sigCenterX - stampSize / 2,
+      y - 1 * scale,
       stampSize,
       stampSize
     );
   }
 
-  doc.setDrawColor(203, 213, 225);
-  doc.line(
-    widthMm - margin - 34 * scale,
-    y + 20 * scale,
-    widthMm - margin,
-    y + 20 * scale
-  );
+  const sigLineY = y + stampSize + 4.5 * scale;
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.35);
+  doc.line(sigLeftX, sigLineY, sigRightX, sigLineY);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallSize);
-  doc.setTextColor(30, 41, 59);
-  doc.text('Authorized Signatory', widthMm - margin, y + 24 * scale, {
-    align: 'right',
+  doc.setFontSize(bodySize);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Authorized Signatory', sigCenterX, sigLineY + 4.5 * scale, {
+    align: 'center',
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(smallSize * 0.92);
+  doc.setTextColor(71, 85, 105);
+  doc.text('For AM Designs & Online Service Centre', sigCenterX, sigLineY + 8.5 * scale, {
+    align: 'center',
   });
 
   // Page size tag quietly at very bottom
@@ -1079,7 +1098,10 @@ export function buildPrintableBillHtmlDocument(
   .total-val { font-size: ${isThermal ? '16px' : '20px'}; font-weight: 800; color: #1e3a8a; font-variant-numeric: tabular-nums; }
   .footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; font-size: 11px; }
   .qr { width: 78px; height: 78px; object-fit: contain; border: 1px solid #bfdbfe; border-radius: 8px; padding: 4px; background: #fff; }
-  .stamp { width: 70px; height: 70px; object-fit: contain; }
+  .stamp { width: ${isThermal ? '96px' : spec.id === 'a6' ? '92px' : '132px'}; height: ${isThermal ? '96px' : spec.id === 'a6' ? '92px' : '132px'}; object-fit: contain; display: block; margin: 0 auto 8px; }
+  .sig-block { text-align: center; min-width: ${isThermal ? '145px' : spec.id === 'a6' ? '145px' : '220px'}; }
+  .sig-line { border-top: 1.5px solid #334155; padding-top: 5px; font-weight: 800; font-size: ${isThermal || spec.id === 'a6' ? '11px' : '13px'}; color: #0f172a; }
+  .sig-sub { font-size: ${isThermal || spec.id === 'a6' ? '9.5px' : '11px'}; color: #475569; margin-top: 2px; }
   @media print {
     body { background: #fff; padding: 0; }
     .toolbar { display: none !important; }
@@ -1157,9 +1179,10 @@ export function buildPrintableBillHtmlDocument(
             <div class="muted">Punalvasal, Thanjavur &middot; ${cleanInsta}</div>
           </div>
         </div>
-        <div style="text-align:right">
-          <img class="stamp" src="${stampUrl}" alt="Official Stamp" />
-          <div style="border-top:1px solid #cbd5e1;padding-top:3px;font-weight:700">Authorized Signatory</div>
+        <div class="sig-block">
+          <img class="stamp" src="${stampUrl}" alt="Official Shop Seal" />
+          <div class="sig-line">Authorized Signatory</div>
+          <div class="sig-sub">For ${cleanBizName}</div>
         </div>
       </div>
     </div>

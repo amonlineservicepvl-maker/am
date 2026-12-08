@@ -45,6 +45,18 @@ service cloud.firestore {
         && request.auth.token.email == 'amonlineservicepvl@gmail.com';
     }
 
+    // Optional soft-archive and actor tracking fields permitted on all protected business records
+    function hasValidArchiveFields(data) {
+      return (!('isArchived' in data) || data.isArchived is bool)
+        && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 64))
+        && (!('archivedBy' in data) || (data.archivedBy is string && data.archivedBy.size() <= 120))
+        && (!('archiveReason' in data) || (data.archiveReason is string && data.archiveReason.size() <= 240))
+        && (!('restoredAt' in data) || (data.restoredAt is string && data.restoredAt.size() <= 64))
+        && (!('restoredBy' in data) || (data.restoredBy is string && data.restoredBy.size() <= 120))
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 120))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120));
+    }
+
     // Validation Helpers
     function isValidUserProfile(data, docId) {
       return data.keys().hasAll([
@@ -53,7 +65,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'name', 'phone', 'village', 'role',
-          'createdAt', 'createdAtTs', 'updatedAtTs'
+          'createdAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.uid is string && data.uid == docId && data.uid == request.auth.uid
         && data.email is string && data.email.size() <= 160
@@ -64,7 +78,8 @@ service cloud.firestore {
         && data.role is string && data.role == 'customer'
         && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidServiceRequest(data, docId) {
@@ -74,7 +89,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'customerUid', 'customerName', 'customerPhone',
-          'serviceName', 'notes', 'status', 'createdAt', 'createdAtTs', 'updatedAtTs'
+          'serviceName', 'notes', 'status', 'createdAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.id is string && data.id == docId
         && data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128
@@ -86,19 +103,26 @@ service cloud.firestore {
         && data.status is string && data.status in ['Pending', 'In Progress', 'Ready', 'Completed']
         && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidReview(data, docId) {
       return data.keys().hasAll(['id', 'name', 'service', 'rating', 'comment', 'createdAt', 'createdAtTs'])
-        && data.keys().hasOnly(['id', 'name', 'service', 'rating', 'comment', 'createdAt', 'createdAtTs'])
+        && data.keys().hasOnly([
+          'id', 'name', 'service', 'rating', 'comment', 'createdAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
         && data.id is string && data.id == docId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data['service'] is string && data['service'].size() >= 2 && data['service'].size() <= 120
         && data.rating is int && data.rating >= 1 && data.rating <= 5
         && data.comment is string && data.comment.size() >= 8 && data.comment.size() <= 1000
         && data.createdAt is string && data.createdAt.size() >= 4 && data.createdAt.size() <= 40
-        && data.createdAtTs == request.time;
+        && data.createdAtTs is timestamp
+        && (!('updatedAtTs' in data) || data.updatedAtTs == request.time)
+        && hasValidArchiveFields(data);
     }
 
     function isValidCustomerCredit(data, docId) {
@@ -108,7 +132,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'phone', 'name', 'pointsBalance', 'storeCreditBalance',
-          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs'
+          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.phone is string && data.phone == docId
         && data.phone.size() >= 10 && data.phone.size() <= 15
@@ -120,7 +146,8 @@ service cloud.firestore {
         && data.totalSpent is number && data.totalSpent >= 0
         && data.lastBillNo is string && data.lastBillNo.size() >= 1 && data.lastBillNo.size() <= 64
         && data.lastUpdated is string && data.lastUpdated.size() >= 1 && data.lastUpdated.size() <= 64
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidBillLineItem(item) {
@@ -141,13 +168,16 @@ service cloud.firestore {
           'createdAtTs', 'updatedAtTs'
         ])
         && data.keys().hasOnly([
-          'billNo', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
+          'billNo', 'docType', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
           'paymentStatus', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
           'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
-          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'createdAtTs', 'updatedAtTs'
+          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.billNo is string && data.billNo == docId
         && data.billNo.size() >= 1 && data.billNo.size() <= 64
+        && (!('docType' in data) || (data.docType is string && data.docType in ['bill', 'estimate']))
         && data.date is string && data.date.size() >= 1 && data.date.size() <= 64
         && data.customerUid is string && data.customerUid.size() <= 128
         && data.customerPhone is string && data.customerPhone.size() <= 20
@@ -168,7 +198,8 @@ service cloud.firestore {
         && data.pointsEarned is int && data.pointsEarned >= 0
         && data.pointsRedeemed is int && data.pointsRedeemed >= 0
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidInventoryItem(data, docId) {
@@ -178,7 +209,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'name', 'type', 'quantity', 'unit', 'minThreshold',
-          'condition', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+          'condition', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.id is string && data.id == docId
         && data.id.size() >= 1 && data.id.size() <= 128
@@ -191,7 +224,8 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 240
         && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidNalavariyamRecord(data, docId) {
@@ -203,7 +237,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'customerName', 'mobileNo', 'boardType', 'serviceType',
           'applicationNo', 'registrationNo', 'appliedDate', 'renewalDate',
-          'status', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+          'status', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.id is string && data.id == docId
         && data.id.size() >= 1 && data.id.size() <= 128
@@ -220,7 +256,8 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 300
         && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidServiceEnquiry(data, docId) {
@@ -234,7 +271,9 @@ service cloud.firestore {
           'id', 'customerName', 'customerPhone', 'village',
           'serviceCategory', 'serviceName', 'notes', 'source',
           'loginType', 'customerUid', 'status', 'createdAt',
-          'createdAtTs', 'updatedAtTs'
+          'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.id is string && data.id == docId
         && data.id.size() >= 1 && data.id.size() <= 128
@@ -251,7 +290,8 @@ service cloud.firestore {
         && data.status is string && data.status in ['Pending', 'In Progress', 'Ready', 'Completed']
         && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidStaffAttendance(data, docId) {
@@ -263,7 +303,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'staffUsername', 'staffName', 'date', 'checkInTime', 'checkOutTime',
           'status', 'notes', 'markedBy', 'updatedAt', 'createdAtMillis',
-          'createdAtTs', 'updatedAtTs'
+          'createdAtTs', 'updatedAtTs', 'locked', 'correctionReason',
+          'lastCorrectedBy', 'lastCorrectedAt', 'auditHistory',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.id is string && data.id == docId
         && data.id.size() >= 1 && data.id.size() <= 128
@@ -279,7 +322,13 @@ service cloud.firestore {
         && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
         && data.createdAtMillis is int && data.createdAtMillis >= 0
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && (!('locked' in data) || data.locked is bool)
+        && (!('correctionReason' in data) || (data.correctionReason is string && data.correctionReason.size() <= 300))
+        && (!('lastCorrectedBy' in data) || (data.lastCorrectedBy is string && data.lastCorrectedBy.size() <= 80))
+        && (!('lastCorrectedAt' in data) || (data.lastCorrectedAt is string && data.lastCorrectedAt.size() <= 64))
+        && (!('auditHistory' in data) || (data.auditHistory is list && data.auditHistory.size() <= 50 && (data.auditHistory.size() == 0 || data.auditHistory[0] is map)))
+        && hasValidArchiveFields(data);
     }
 
     function isValidStaffPayslip(data, docId) {
@@ -295,7 +344,9 @@ service cloud.firestore {
           'workedDays', 'halfDays', 'leaveDays', 'totalWorkingDays',
           'basicSalary', 'bonusAllowance', 'deductions', 'netSalary',
           'paymentStatus', 'paymentMode', 'paymentDate', 'remarks',
-          'issuedBy', 'updatedAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs'
+          'issuedBy', 'updatedAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.id is string && data.id == docId
         && data.id.size() >= 1 && data.id.size() <= 128
@@ -321,7 +372,8 @@ service cloud.firestore {
         && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
         && data.createdAtMillis is int && data.createdAtMillis >= 0
         && data.createdAtTs is timestamp
-        && data.updatedAtTs == request.time;
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
     }
 
     function isValidStaffProfile(data, docId) {
@@ -335,7 +387,9 @@ service cloud.firestore {
           'docId', 'username', 'fullName', 'phone', 'designation', 'email',
           'dateOfBirth', 'joiningDate', 'bloodGroup', 'address',
           'emergencyContact', 'qualification', 'bio', 'photoDataUrl',
-          'profileUpdatedAt', 'createdAtTs', 'updatedAtTs'
+          'profileUpdatedAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
         && data.docId is string && data.docId == docId
         && data.docId.size() >= 1 && data.docId.size() <= 128
@@ -354,7 +408,251 @@ service cloud.firestore {
         && data.photoDataUrl is string && data.photoDataUrl.size() <= 300000
         && data.profileUpdatedAt is string && data.profileUpdatedAt.size() <= 64
         && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidSettlementAccount(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'openingBalance', 'currentBalance',
+          'isDefault', 'createdAt', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'openingBalance', 'currentBalance',
+          'isDefault', 'createdAt', 'updatedAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.openingBalance is number && data.openingBalance >= -1000000000 && data.openingBalance <= 1000000000
+        && data.currentBalance is number && data.currentBalance >= -1000000000 && data.currentBalance <= 1000000000
+        && data.isDefault is bool
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidSettlementTransaction(data, docId) {
+      return data.keys().hasAll([
+          'id', 'date', 'entityType', 'entityId', 'entityName',
+          'txType', 'category', 'amount', 'balanceAfter', 'paymentMode',
+          'remarks', 'refId', 'createdAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'entityType', 'entityId', 'entityName',
+          'txType', 'category', 'amount', 'balanceAfter', 'paymentMode',
+          'remarks', 'refId', 'createdAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.date is string && data.date.size() >= 10 && data.date.size() <= 20
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.entityType is string && data.entityType in ['bank', 'wallet', 'daily_cash']
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 120
+        && data.txType is string && data.txType in ['credit', 'debit']
+        && data.category is string && data.category in ['deposit', 'withdrawal', 'sale', 'expense', 'transfer', 'opening_adjustment', 'reversal']
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000000
+        && data.balanceAfter is number && data.balanceAfter >= -1000000000 && data.balanceAfter <= 1000000000
+        && data.paymentMode is string && data.paymentMode.size() <= 40
+        && data.remarks is string && data.remarks.size() <= 300
+        && data.refId is string && data.refId.size() <= 128
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidSettlementSale(data, docId) {
+      return data.keys().hasAll([
+          'id', 'date', 'serviceName', 'amount', 'paymentMode',
+          'targetType', 'targetId', 'targetName', 'remarks', 'linkedTxId',
+          'createdAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'serviceName', 'amount', 'paymentMode',
+          'targetType', 'targetId', 'targetName', 'remarks', 'linkedTxId',
+          'createdAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.date is string && data.date.size() >= 10 && data.date.size() <= 20
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 160
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.paymentMode is string && data.paymentMode in ['Cash', 'Bank', 'Wallet', 'UPI']
+        && data.targetType is string && data.targetType in ['none', 'bank', 'wallet']
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetName is string && data.targetName.size() <= 120
+        && data.remarks is string && data.remarks.size() <= 300
+        && data.linkedTxId is string && data.linkedTxId.size() <= 128
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidSettlementExpense(data, docId) {
+      return data.keys().hasAll([
+          'id', 'date', 'category', 'description', 'amount', 'paymentMode',
+          'targetType', 'targetId', 'targetName', 'remarks', 'linkedTxId',
+          'createdAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'date', 'category', 'description', 'amount', 'paymentMode',
+          'targetType', 'targetId', 'targetName', 'remarks', 'linkedTxId',
+          'createdAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.date is string && data.date.size() >= 10 && data.date.size() <= 20
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 100
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.paymentMode is string && data.paymentMode in ['Cash', 'Bank', 'Wallet', 'UPI']
+        && data.targetType is string && data.targetType in ['none', 'bank', 'wallet']
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetName is string && data.targetName.size() <= 120
+        && data.remarks is string && data.remarks.size() <= 300
+        && data.linkedTxId is string && data.linkedTxId.size() <= 128
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidDailySettlement(data, docId) {
+      return data.keys().hasAll([
+          'date', 'openingBalance', 'openingBalanceOverridden', 'overrideReason',
+          'totalSales', 'totalExpenses', 'closingBalance',
+          'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'date', 'openingBalance', 'openingBalanceOverridden', 'overrideReason',
+          'totalSales', 'totalExpenses', 'closingBalance',
+          'updatedAt', 'createdAtTs', 'updatedAtTs',
+          'createdBy', 'updatedBy'
+        ])
+        && data.date is string && data.date == docId
+        && data.date.size() >= 10 && data.date.size() <= 20
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.openingBalance is number && data.openingBalance >= -1000000000 && data.openingBalance <= 1000000000
+        && data.openingBalanceOverridden is bool
+        && data.overrideReason is string && data.overrideReason.size() <= 300
+        && data.totalSales is number && data.totalSales >= 0 && data.totalSales <= 1000000000
+        && data.totalExpenses is number && data.totalExpenses >= 0 && data.totalExpenses <= 1000000000
+        && data.closingBalance is number && data.closingBalance >= -1000000000 && data.closingBalance <= 1000000000
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidSettlementMeta(data, docId) {
+      return data.keys().hasAll([
+          'id', 'defaultsInitialized', 'initializedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'defaultsInitialized', 'initializedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 64
+        && data.defaultsInitialized is bool
+        && data.initializedAt is string && data.initializedAt.size() >= 1 && data.initializedAt.size() <= 64
+        && data.createdAtTs is timestamp
         && data.updatedAtTs == request.time;
+    }
+
+    function isValidShopService(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'price', 'enabled',
+          'createdAt', 'updatedAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'category', 'price', 'enabled',
+          'createdAt', 'updatedAt', 'createdAtMillis', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 100
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.enabled is bool
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
+    function isValidAuditLog(data, docId) {
+      return data.keys().hasAll([
+          'id', 'action', 'collectionName', 'recordId', 'recordLabel',
+          'actorEmail', 'actorName', 'actorRole', 'previousSummary', 'updatedSummary',
+          'reason', 'timestampLabel', 'createdAtMillis', 'createdAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'action', 'collectionName', 'recordId', 'recordLabel',
+          'actorEmail', 'actorName', 'actorRole', 'previousSummary', 'updatedSummary',
+          'reason', 'timestampLabel', 'createdAtMillis', 'createdAtTs'
+        ])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 64
+        && data.action is string && data.action in ['create', 'update', 'archive', 'restore', 'backup']
+        && data.collectionName is string && data.collectionName.size() >= 1 && data.collectionName.size() <= 64
+        && data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 128
+        && data.recordLabel is string && data.recordLabel.size() >= 1 && data.recordLabel.size() <= 160
+        && data.actorEmail is string && data.actorEmail.size() >= 1 && data.actorEmail.size() <= 120
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.actorRole is string && data.actorRole in ['admin', 'staff', 'system']
+        && data.previousSummary is string && data.previousSummary.size() <= 1200
+        && data.updatedSummary is string && data.updatedSummary.size() <= 1200
+        && data.reason is string && data.reason.size() <= 300
+        && data.timestampLabel is string && data.timestampLabel.size() >= 1 && data.timestampLabel.size() <= 64
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs == request.time;
+    }
+
+    function isValidDataBackup(data, docId) {
+      return data.keys().hasAll([
+          'id', 'backupType', 'status', 'actorEmail', 'actorName',
+          'totalRecords', 'collectionCountsJson', 'checksum', 'fileName',
+          'errorMessage', 'createdAt', 'createdAtMillis', 'createdAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'backupType', 'status', 'actorEmail', 'actorName',
+          'totalRecords', 'collectionCountsJson', 'checksum', 'fileName',
+          'errorMessage', 'createdAt', 'createdAtMillis', 'createdAtTs'
+        ])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 64
+        && data.backupType is string && data.backupType in ['daily_auto', 'manual_export', 'pre_restore']
+        && data.status is string && data.status in ['success', 'failed']
+        && data.actorEmail is string && data.actorEmail.size() >= 1 && data.actorEmail.size() <= 120
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.totalRecords is int && data.totalRecords >= 0 && data.totalRecords <= 10000000
+        && data.collectionCountsJson is string && data.collectionCountsJson.size() <= 2000
+        && data.checksum is string && data.checksum.size() <= 128
+        && data.fileName is string && data.fileName.size() <= 160
+        && data.errorMessage is string && data.errorMessage.size() <= 300
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs == request.time;
     }
 
     // Connection health check endpoint (read-only single doc check)
@@ -362,7 +660,7 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // Customer Accounts (PII isolated strictly to profile owner & shop owner)
+    // Customer Accounts (PII isolated strictly to profile owner & shop owner; permanent deletion disabled)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isShopOwner());
       allow list: if isShopOwner();
@@ -381,10 +679,10 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'phone', 'village', 'email', 'updatedAtTs'
         ]);
-      allow delete: if isValidId(userId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Customer Service Requests (customer reads/creates own, shop owner manages status)
+    // Customer Service Requests (permanent deletion disabled — use soft-archive)
     match /service_requests/{requestId} {
       allow get: if isValidId(requestId)
         && (isShopOwner() || (isSignedIn() && existing().customerUid == request.auth.uid));
@@ -397,28 +695,52 @@ service cloud.firestore {
         && incoming().status == 'Pending'
         && incoming().createdAtTs == request.time;
       allow update: if isValidId(requestId)
-        && isShopOwner()
         && isValidServiceRequest(incoming(), requestId)
         && incoming().id == existing().id
         && incoming().customerUid == existing().customerUid
         && incoming().createdAtTs == existing().createdAtTs
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'notes', 'updatedAtTs'
-        ]);
-      allow delete: if isValidId(requestId)
-        && (isShopOwner() || (isSignedIn() && existing().customerUid == request.auth.uid && existing().status == 'Pending'));
+        && (
+          (
+            isShopOwner()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'notes', 'updatedAtTs',
+              'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+              'restoredAt', 'restoredBy', 'updatedBy'
+            ])
+          )
+          || (
+            isSignedIn()
+            && existing().customerUid == request.auth.uid
+            && existing().status == 'Pending'
+            && incoming().isArchived == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isArchived', 'archivedAt', 'archivedBy', 'archiveReason', 'updatedBy', 'updatedAtTs'
+            ])
+          )
+        );
+      allow delete: if false;
     }
 
-    // Public Customer Reviews (no PII stored)
+    // Public Customer Reviews (no PII stored; soft-archive only by shop owner)
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId);
       allow list: if true;
-      allow create: if isValidId(reviewId) && isValidReview(incoming(), reviewId);
-      allow update: if false;
-      allow delete: if isValidId(reviewId) && isShopOwner();
+      allow create: if isValidId(reviewId)
+        && isValidReview(incoming(), reviewId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(reviewId)
+        && isShopOwner()
+        && isValidReview(incoming(), reviewId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy', 'updatedAtTs'
+        ]);
+      allow delete: if false;
     }
 
-    // Shop-Only Private Customer Credits Ledger
+    // Shop-Only Private Customer Credits Ledger (non-deletable; soft-archive only)
     match /customer_credits/{phoneId} {
       allow get: if isValidId(phoneId) && isShopOwner();
       allow list: if isShopOwner();
@@ -431,12 +753,14 @@ service cloud.firestore {
         && incoming().phone == existing().phone
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'pointsBalance', 'storeCreditBalance',
-          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs'
+          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(phoneId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Permanent Non-Deletable Shop Billing Invoices (shop creates/updates; registered customer reads own)
+    // Permanent Non-Deletable Shop Billing Invoices & Estimates (soft-archive only)
     match /bills/{billId} {
       allow get: if isValidId(billId)
         && (isShopOwner() || (isSignedIn() && existing().customerUid != '' && existing().customerUid == request.auth.uid));
@@ -452,15 +776,17 @@ service cloud.firestore {
         && incoming().billNo == existing().billNo
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
+          'docType', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
           'paymentStatus', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
           'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
-          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'updatedAtTs'
+          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(billId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Shop-Only Private Stocks & Equipment Assets
+    // Shop-Only Private Stocks & Equipment Assets (non-deletable; soft-archive only)
     match /shop_inventory/{itemId} {
       allow get: if isValidId(itemId) && isShopOwner();
       allow list: if isShopOwner();
@@ -475,12 +801,14 @@ service cloud.firestore {
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'type', 'quantity', 'unit', 'minThreshold',
-          'condition', 'notes', 'updatedAt', 'updatedAtTs'
+          'condition', 'notes', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(itemId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Shop-Only Private Nalavariyam Customer Applications & Renewals
+    // Shop-Only Private Nalavariyam Customer Applications & Renewals (non-deletable; soft-archive only)
     match /nalavariyam_records/{recordId} {
       allow get: if isValidId(recordId) && isShopOwner();
       allow list: if isShopOwner();
@@ -496,12 +824,14 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'customerName', 'mobileNo', 'boardType', 'serviceType',
           'applicationNo', 'registrationNo', 'appliedDate', 'renewalDate',
-          'status', 'notes', 'updatedAt', 'updatedAtTs'
+          'status', 'notes', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(recordId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // All Service Enquiries (Service Counter modals, Contact Form, Mobile-Only Customers)
+    // All Service Enquiries (non-deletable; soft-archive only)
     match /service_enquiries/{enquiryId} {
       allow get: if isValidId(enquiryId)
         && (isShopOwner() || (isSignedIn() && existing().customerUid != '' && existing().customerUid == request.auth.uid));
@@ -517,12 +847,14 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'notes', 'updatedAtTs'
+          'status', 'notes', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(enquiryId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Shop-Only Staff Daily Attendance Records
+    // Shop-Only Staff Daily Attendance Records (locked after submission; non-deletable; soft-archive only by Admin)
     match /staff_attendance/{recordId} {
       allow get: if isValidId(recordId) && isShopOwner();
       allow list: if isShopOwner();
@@ -538,12 +870,15 @@ service cloud.firestore {
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'staffName', 'date', 'checkInTime', 'checkOutTime',
-          'status', 'notes', 'markedBy', 'updatedAt', 'updatedAtTs'
+          'status', 'notes', 'markedBy', 'updatedAt', 'updatedAtTs',
+          'locked', 'correctionReason', 'lastCorrectedBy', 'lastCorrectedAt', 'auditHistory',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(recordId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Shop-Only Staff Monthly Salary Payslips
+    // Shop-Only Staff Monthly Salary Payslips (non-deletable; soft-archive only)
     match /staff_payslips/{payslipId} {
       allow get: if isValidId(payslipId) && isShopOwner();
       allow list: if isShopOwner();
@@ -562,12 +897,14 @@ service cloud.firestore {
           'staffName', 'designation', 'month', 'workedDays', 'halfDays',
           'leaveDays', 'totalWorkingDays', 'basicSalary', 'bonusAllowance',
           'deductions', 'netSalary', 'paymentStatus', 'paymentMode',
-          'paymentDate', 'remarks', 'issuedBy', 'updatedAt', 'updatedAtTs'
+          'paymentDate', 'remarks', 'issuedBy', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(payslipId) && isShopOwner();
+      allow delete: if false;
     }
 
-    // Shop-Only Staff Employee Directory Profiles & Photos
+    // Shop-Only Staff Employee Directory Profiles & Photos (non-deletable; soft-archive only)
     match /shop_staff_profiles/{profileId} {
       allow get: if isValidId(profileId) && isShopOwner();
       allow list: if isShopOwner();
@@ -584,9 +921,197 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'fullName', 'phone', 'designation', 'email', 'dateOfBirth',
           'joiningDate', 'bloodGroup', 'address', 'emergencyContact',
-          'qualification', 'bio', 'photoDataUrl', 'profileUpdatedAt', 'updatedAtTs'
+          'qualification', 'bio', 'photoDataUrl', 'profileUpdatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
         ]);
-      allow delete: if isValidId(profileId) && isShopOwner();
+      allow delete: if false;
+    }
+
+    // Shop-Only Settlement Bank Accounts (non-deletable; soft-archive only)
+    match /settlement_bank_accounts/{accountId} {
+      allow get: if isValidId(accountId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(accountId)
+        && isShopOwner()
+        && isValidSettlementAccount(incoming(), accountId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(accountId)
+        && isShopOwner()
+        && isValidSettlementAccount(incoming(), accountId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'openingBalance', 'currentBalance', 'isDefault', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Shop-Only Settlement Wallets (non-deletable; soft-archive only)
+    match /settlement_wallets/{walletId} {
+      allow get: if isValidId(walletId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(walletId)
+        && isShopOwner()
+        && isValidSettlementAccount(incoming(), walletId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(walletId)
+        && isShopOwner()
+        && isValidSettlementAccount(incoming(), walletId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'openingBalance', 'currentBalance', 'isDefault', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Shop-Only Settlement Transactions Ledger (financial fields immutable; only soft-archive/restore metadata allowed)
+    match /settlement_transactions/{txId} {
+      allow get: if isValidId(txId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(txId)
+        && isShopOwner()
+        && isValidSettlementTransaction(incoming(), txId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(txId)
+        && isShopOwner()
+        && isValidSettlementTransaction(incoming(), txId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy', 'updatedAtTs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Shop-Only Settlement Sales Entries (non-deletable; soft-archive only)
+    match /settlement_sales/{saleId} {
+      allow get: if isValidId(saleId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(saleId)
+        && isShopOwner()
+        && isValidSettlementSale(incoming(), saleId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(saleId)
+        && isShopOwner()
+        && isValidSettlementSale(incoming(), saleId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'serviceName', 'amount', 'paymentMode',
+          'targetType', 'targetId', 'targetName', 'remarks', 'linkedTxId', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Shop-Only Settlement Expense Entries (non-deletable; soft-archive only)
+    match /settlement_expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(expenseId)
+        && isShopOwner()
+        && isValidSettlementExpense(incoming(), expenseId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(expenseId)
+        && isShopOwner()
+        && isValidSettlementExpense(incoming(), expenseId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'category', 'description', 'amount', 'paymentMode',
+          'targetType', 'targetId', 'targetName', 'remarks', 'linkedTxId', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Shop-Only Daily Settlement Snapshots & Opening Balance Overrides (non-deletable)
+    match /settlement_daily/{dateId} {
+      allow get: if isValidId(dateId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(dateId)
+        && isShopOwner()
+        && isValidDailySettlement(incoming(), dateId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(dateId)
+        && isShopOwner()
+        && isValidDailySettlement(incoming(), dateId)
+        && incoming().date == existing().date
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'openingBalance', 'openingBalanceOverridden', 'overrideReason',
+          'totalSales', 'totalExpenses', 'closingBalance', 'updatedAt', 'updatedAtTs', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Shop-Only Settlement Initialization Meta Sentinel (non-deletable)
+    match /settlement_meta/{metaId} {
+      allow get: if isValidId(metaId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(metaId)
+        && isShopOwner()
+        && isValidSettlementMeta(incoming(), metaId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(metaId)
+        && isShopOwner()
+        && isValidSettlementMeta(incoming(), metaId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'defaultsInitialized', 'initializedAt', 'updatedAtTs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Admin-Only Managed Shop Services Catalog (non-deletable; soft-archive only)
+    match /shop_services/{serviceId} {
+      allow get: if isValidId(serviceId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(serviceId)
+        && isShopOwner()
+        && isValidShopService(incoming(), serviceId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(serviceId)
+        && isShopOwner()
+        && isValidShopService(incoming(), serviceId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'price', 'enabled', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    // Immutable Append-Only Admin Audit Logs (cannot be modified or deleted)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(logId)
+        && isShopOwner()
+        && isValidAuditLog(incoming(), logId);
+      allow update, delete: if false;
+    }
+
+    // Immutable Append-Only Verified Data Backup Records (cannot be modified or deleted)
+    match /data_backups/{backupId} {
+      allow get: if isValidId(backupId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(backupId)
+        && isShopOwner()
+        && isValidDataBackup(incoming(), backupId);
+      allow update, delete: if false;
     }
   }
 }

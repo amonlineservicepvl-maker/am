@@ -1,7 +1,7 @@
 import {
   collection,
-  deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -11,6 +11,11 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  buildArchivePatch,
+  getCurrentActorInfo,
+  logAuditEvent,
+} from './dataProtectionFirestore';
 import type {
   AttendanceStatus,
   StaffAttendanceRecord,
@@ -34,15 +39,43 @@ export function subscribeToStaffAttendanceFirestore(
   return onSnapshot(
     q,
     (snapshot) => {
-      const next: StaffAttendanceRecord[] = snapshot.docs.map((docSnap) => {
+      const next: StaffAttendanceRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const status: AttendanceStatus =
           d.status === 'Absent' ||
           d.status === 'Half Day' ||
           d.status === 'Leave'
             ? d.status
             : 'Present';
-        return {
+        const auditHistory = Array.isArray(d.auditHistory)
+          ? d.auditHistory
+              .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+              .slice(0, 50)
+              .map((item) => ({
+                correctedAt: typeof item.correctedAt === 'string' ? item.correctedAt : '',
+                correctedBy: typeof item.correctedBy === 'string' ? item.correctedBy : 'admin',
+                previousStatus:
+                  item.previousStatus === 'Absent' ||
+                  item.previousStatus === 'Half Day' ||
+                  item.previousStatus === 'Leave'
+                    ? (item.previousStatus as AttendanceStatus)
+                    : ('Present' as AttendanceStatus),
+                newStatus:
+                  item.newStatus === 'Absent' ||
+                  item.newStatus === 'Half Day' ||
+                  item.newStatus === 'Leave'
+                    ? (item.newStatus as AttendanceStatus)
+                    : ('Present' as AttendanceStatus),
+                previousCheckIn: typeof item.previousCheckIn === 'string' ? item.previousCheckIn : '',
+                newCheckIn: typeof item.newCheckIn === 'string' ? item.newCheckIn : '',
+                previousCheckOut: typeof item.previousCheckOut === 'string' ? item.previousCheckOut : '',
+                newCheckOut: typeof item.newCheckOut === 'string' ? item.newCheckOut : '',
+                reason: typeof item.reason === 'string' ? item.reason : '',
+              }))
+          : undefined;
+        next.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
           staffUsername: typeof d.staffUsername === 'string' ? d.staffUsername : '',
           staffName: typeof d.staffName === 'string' ? d.staffName : 'Staff',
@@ -55,8 +88,19 @@ export function subscribeToStaffAttendanceFirestore(
           updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
           createdAtMillis:
             typeof d.createdAtMillis === 'number' ? Math.trunc(d.createdAtMillis) : 0,
-        };
-      });
+          locked: typeof d.locked === 'boolean' ? d.locked : true,
+          ...(typeof d.correctionReason === 'string' && d.correctionReason
+            ? { correctionReason: d.correctionReason }
+            : {}),
+          ...(typeof d.lastCorrectedBy === 'string' && d.lastCorrectedBy
+            ? { lastCorrectedBy: d.lastCorrectedBy }
+            : {}),
+          ...(typeof d.lastCorrectedAt === 'string' && d.lastCorrectedAt
+            ? { lastCorrectedAt: d.lastCorrectedAt }
+            : {}),
+          ...(auditHistory && auditHistory.length > 0 ? { auditHistory } : {}),
+        });
+      }
       next.sort(
         (a, b) =>
           b.date.localeCompare(a.date) || b.createdAtMillis - a.createdAtMillis
@@ -75,10 +119,26 @@ export async function upsertStaffAttendanceInFirestore(
 ): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(record.id);
   const path = `${ATTENDANCE_COLLECTION}/${safeId}`;
+  const docRef = doc(db, ATTENDANCE_COLLECTION, safeId);
+  const actor = getCurrentActorInfo();
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(record.date)
     ? record.date
     : new Date().toISOString().slice(0, 10);
-  const mutableFields = {
+  const safeAuditHistory = Array.isArray(record.auditHistory)
+    ? record.auditHistory.slice(0, 50).map((entry) => ({
+        correctedAt: (entry.correctedAt || '').slice(0, 64),
+        correctedBy: (entry.correctedBy || 'admin').slice(0, 80),
+        previousStatus: entry.previousStatus,
+        newStatus: entry.newStatus,
+        previousCheckIn: (entry.previousCheckIn || '').slice(0, 32),
+        newCheckIn: (entry.newCheckIn || '').slice(0, 32),
+        previousCheckOut: (entry.previousCheckOut || '').slice(0, 32),
+        newCheckOut: (entry.newCheckOut || '').slice(0, 32),
+        reason: (entry.reason || '').slice(0, 240),
+      }))
+    : [];
+
+  const mutableFields: Record<string, unknown> = {
     staffName: (record.staffName.trim() || record.staffUsername || 'Staff').slice(0, 100),
     date: validDate.slice(0, 20),
     checkInTime: (record.checkInTime || '').slice(0, 32),
@@ -87,21 +147,49 @@ export async function upsertStaffAttendanceInFirestore(
     notes: (record.notes || '').trim().slice(0, 300),
     markedBy: record.markedBy === 'admin' ? 'admin' : 'staff',
     updatedAt: (record.updatedAt || 'Today').slice(0, 64),
+    locked: record.locked ?? true,
+    updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
 
+  if (record.correctionReason) {
+    mutableFields.correctionReason = record.correctionReason.trim().slice(0, 300);
+  }
+  if (record.lastCorrectedBy) {
+    mutableFields.lastCorrectedBy = record.lastCorrectedBy.trim().slice(0, 80);
+  }
+  if (record.lastCorrectedAt) {
+    mutableFields.lastCorrectedAt = record.lastCorrectedAt.trim().slice(0, 64);
+  }
+  if (safeAuditHistory.length > 0) {
+    mutableFields.auditHistory = safeAuditHistory;
+  }
+
+  let prev: Record<string, unknown> | undefined;
   try {
     if (alreadyExists) {
-      await updateDoc(doc(db, ATTENDANCE_COLLECTION, safeId), mutableFields);
+      const prevSnap = await getDoc(docRef);
+      prev = prevSnap.exists() ? prevSnap.data() : undefined;
+      await updateDoc(docRef, mutableFields);
     } else {
-      await setDoc(doc(db, ATTENDANCE_COLLECTION, safeId), {
+      await setDoc(docRef, {
         id: safeId,
         staffUsername: (record.staffUsername.trim() || 'staff').slice(0, 60),
         createdAtMillis: Math.max(0, Math.trunc(record.createdAtMillis || Date.now())),
+        createdBy: actor.actorEmail,
         createdAtTs: serverTimestamp(),
         ...mutableFields,
       });
     }
+    void logAuditEvent({
+      action: alreadyExists ? 'update' : 'create',
+      collectionName: ATTENDANCE_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(mutableFields.staffName)} · ${validDate} (${record.status})`,
+      previousValues: prev,
+      updatedValues: mutableFields,
+      reason: record.correctionReason || '',
+    });
   } catch (error) {
     handleFirestoreError(
       error,
@@ -111,13 +199,29 @@ export async function upsertStaffAttendanceInFirestore(
   }
 }
 
-export async function deleteStaffAttendanceInFirestore(id: string): Promise<void> {
+// Soft-archive staff attendance entry instead of permanent deletion
+export async function deleteStaffAttendanceInFirestore(
+  id: string,
+  reason = 'Archived by Admin from Staff Attendance'
+): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(id);
   const path = `${ATTENDANCE_COLLECTION}/${safeId}`;
+  const docRef = doc(db, ATTENDANCE_COLLECTION, safeId);
   try {
-    await deleteDoc(doc(db, ATTENDANCE_COLLECTION, safeId));
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: ATTENDANCE_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.staffName || safeId)} · ${String(prev?.date || '')}`,
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -128,9 +232,11 @@ export function subscribeToStaffPayslipsFirestore(
   return onSnapshot(
     q,
     (snapshot) => {
-      const next: StaffPayslipRecord[] = snapshot.docs.map((docSnap) => {
+      const next: StaffPayslipRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
-        return {
+        if (d.isArchived === true) continue;
+        next.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
           payslipNo: typeof d.payslipNo === 'string' ? d.payslipNo : docSnap.id,
           staffUsername: typeof d.staffUsername === 'string' ? d.staffUsername : '',
@@ -154,8 +260,8 @@ export function subscribeToStaffPayslipsFirestore(
           updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
           createdAtMillis:
             typeof d.createdAtMillis === 'number' ? Math.trunc(d.createdAtMillis) : 0,
-        };
-      });
+        });
+      }
       next.sort(
         (a, b) =>
           b.month.localeCompare(a.month) || b.createdAtMillis - a.createdAtMillis
@@ -174,6 +280,8 @@ export async function upsertStaffPayslipInFirestore(
 ): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(payslip.id);
   const path = `${PAYSLIPS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, PAYSLIPS_COLLECTION, safeId);
+  const actor = getCurrentActorInfo();
   const validMonth = /^\d{4}-\d{2}$/.test(payslip.month)
     ? payslip.month
     : new Date().toISOString().slice(0, 7);
@@ -195,22 +303,35 @@ export async function upsertStaffPayslipInFirestore(
     remarks: (payslip.remarks || '').trim().slice(0, 300),
     issuedBy: (payslip.issuedBy || 'admin').slice(0, 80),
     updatedAt: (payslip.updatedAt || 'Today').slice(0, 64),
+    updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
 
+  let prev: Record<string, unknown> | undefined;
   try {
     if (alreadyExists) {
-      await updateDoc(doc(db, PAYSLIPS_COLLECTION, safeId), mutableFields);
+      const prevSnap = await getDoc(docRef);
+      prev = prevSnap.exists() ? prevSnap.data() : undefined;
+      await updateDoc(docRef, mutableFields);
     } else {
-      await setDoc(doc(db, PAYSLIPS_COLLECTION, safeId), {
+      await setDoc(docRef, {
         id: safeId,
         payslipNo: (payslip.payslipNo || `PAY-${safeId}`).slice(0, 64),
         staffUsername: (payslip.staffUsername.trim() || 'staff').slice(0, 60),
         createdAtMillis: Math.max(0, Math.trunc(payslip.createdAtMillis || Date.now())),
+        createdBy: actor.actorEmail,
         createdAtTs: serverTimestamp(),
         ...mutableFields,
       });
     }
+    void logAuditEvent({
+      action: alreadyExists ? 'update' : 'create',
+      collectionName: PAYSLIPS_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${payslip.payslipNo || safeId} · ${mutableFields.staffName} (₹${mutableFields.netSalary})`,
+      previousValues: prev,
+      updatedValues: mutableFields,
+    });
   } catch (error) {
     handleFirestoreError(
       error,
@@ -220,13 +341,29 @@ export async function upsertStaffPayslipInFirestore(
   }
 }
 
-export async function deleteStaffPayslipInFirestore(id: string): Promise<void> {
+// Soft-archive staff payslip instead of permanent deletion
+export async function deleteStaffPayslipInFirestore(
+  id: string,
+  reason = 'Archived by Admin from Staff Payslips'
+): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(id);
   const path = `${PAYSLIPS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, PAYSLIPS_COLLECTION, safeId);
   try {
-    await deleteDoc(doc(db, PAYSLIPS_COLLECTION, safeId));
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: PAYSLIPS_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.payslipNo || safeId)} · ${String(prev?.staffName || '')}`,
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -240,6 +377,7 @@ export function subscribeToShopStaffProfilesFirestore(
       const map: Record<string, StaffEmployeeProfile> = {};
       for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const username =
           typeof d.username === 'string' && d.username ? d.username : docSnap.id;
         map[username.toLowerCase()] = {
@@ -276,6 +414,8 @@ export async function upsertShopStaffProfileInFirestore(
 ): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(profile.username.toLowerCase());
   const path = `${STAFF_PROFILES_COLLECTION}/${safeId}`;
+  const docRef = doc(db, STAFF_PROFILES_COLLECTION, safeId);
+  const actor = getCurrentActorInfo();
   const mutableFields = {
     fullName: (profile.fullName.trim() || profile.username || 'Staff').slice(0, 100),
     phone: (profile.phone || '').slice(0, 20),
@@ -290,20 +430,33 @@ export async function upsertShopStaffProfileInFirestore(
     bio: (profile.bio || '').slice(0, 300),
     photoDataUrl: (profile.photoDataUrl || '').slice(0, 300000),
     profileUpdatedAt: (profile.profileUpdatedAt || '').slice(0, 64),
+    updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
 
+  let prev: Record<string, unknown> | undefined;
   try {
     if (alreadyExists) {
-      await updateDoc(doc(db, STAFF_PROFILES_COLLECTION, safeId), mutableFields);
+      const prevSnap = await getDoc(docRef);
+      prev = prevSnap.exists() ? prevSnap.data() : undefined;
+      await updateDoc(docRef, mutableFields);
     } else {
-      await setDoc(doc(db, STAFF_PROFILES_COLLECTION, safeId), {
+      await setDoc(docRef, {
         docId: safeId,
         username: (profile.username.trim() || safeId).slice(0, 60),
+        createdBy: actor.actorEmail,
         createdAtTs: serverTimestamp(),
         ...mutableFields,
       });
     }
+    void logAuditEvent({
+      action: alreadyExists ? 'update' : 'create',
+      collectionName: STAFF_PROFILES_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${mutableFields.fullName} (@${profile.username})`,
+      previousValues: prev,
+      updatedValues: mutableFields,
+    });
   } catch (error) {
     handleFirestoreError(
       error,

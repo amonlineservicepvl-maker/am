@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminDataProtectionSection } from './components/AdminDataProtectionSection';
+import { AdminServiceManagementSection } from './components/AdminServiceManagementSection';
 import { AdminStaffPayrollSection } from './components/AdminStaffPayrollSection';
 import { ContactSection } from './components/ContactSection';
 import { CustomerPortalSection } from './components/CustomerPortalSection';
@@ -24,6 +26,7 @@ import {
 import { ReviewsSection } from './components/ReviewsSection';
 import { ServicesSection } from './components/ServicesSection';
 import { ServiceWorkflowSection } from './components/ServiceWorkflowSection';
+import { SettlementSection } from './components/SettlementSection';
 import { StaffAttendancePayslipSection } from './components/StaffAttendancePayslipSection';
 import { StocksAssetsSection } from './components/StocksAssetsSection';
 import { NalavariyamTrackerSection } from './components/NalavariyamTrackerSection';
@@ -37,9 +40,11 @@ const WORKSPACE_HASH_MAP: Record<string, WorkspaceTabId> = {
   '#staff-payslips': 'staff-payslips',
   '#services': 'services',
   '#billing': 'billing',
+  '#settlement': 'settlement',
   '#staff-payroll': 'staff-payroll',
   '#stocks': 'stocks',
   '#nalavariyam-register': 'nalavariyam-register',
+  '#data-protection': 'data-protection',
 };
 
 function AppContent() {
@@ -57,7 +62,9 @@ function AppContent() {
     dismissLoginWelcome,
   } = useShopAuth();
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [backupAlertMessage, setBackupAlertMessage] = useState<string | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabId>('billing');
+  const [adminServicesView, setAdminServicesView] = useState<'manage' | 'directory'>('manage');
   const billSectionRef = useRef<HTMLElement | null>(null);
   const portalSectionRef = useRef<HTMLElement | null>(null);
   const [requestedService, setRequestedService] = useState(
@@ -74,24 +81,33 @@ function AppContent() {
   ]);
 
   const isAdminSessionActive = (authReady || isPasswordShopOwner) && isAdmin;
+  const isStaffSessionActive =
+    (authReady || isPasswordShopOwner) && isShopOwner && isStaff && !isAdmin;
 
-  // Keep Admin strictly on one of the 5 dedicated single-page views (never 'all')
+  // Keep Admin on one of the 7 dedicated single-page views, and Staff strictly on Attendance / Pay Slips
   useEffect(() => {
     if (isAdminSessionActive) {
       setWorkspaceTab((prev) =>
         prev === 'services' ||
         prev === 'billing' ||
+        prev === 'settlement' ||
         prev === 'staff-payroll' ||
         prev === 'stocks' ||
-        prev === 'nalavariyam-register'
+        prev === 'nalavariyam-register' ||
+        prev === 'data-protection'
           ? prev
           : 'billing'
       );
       window.scrollTo({ top: 0, behavior: 'auto' });
-    } else if (isStaff) {
-      setWorkspaceTab('all');
+    } else if (isStaffSessionActive) {
+      setWorkspaceTab((prev) =>
+        prev === 'staff-workspace' || prev === 'staff-payslips'
+          ? prev
+          : 'staff-workspace'
+      );
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [isAdminSessionActive, isStaff]);
+  }, [isAdminSessionActive, isStaffSessionActive]);
 
   useEffect(() => {
     const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -103,12 +119,29 @@ function AppContent() {
     (href: string) => {
       const mapped = WORKSPACE_HASH_MAP[href];
       if (!mapped) return;
+      if (isStaffSessionActive) {
+        if (mapped !== 'staff-workspace' && mapped !== 'staff-payslips') {
+          return;
+        }
+        setWorkspaceTab(mapped);
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            const el = document.querySelector(href);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          });
+        });
+        return;
+      }
       if (
         !isAdmin &&
         (mapped === 'billing' ||
+          mapped === 'settlement' ||
           mapped === 'stocks' ||
           mapped === 'staff-payroll' ||
-          mapped === 'nalavariyam-register')
+          mapped === 'nalavariyam-register' ||
+          mapped === 'data-protection')
       ) {
         return;
       }
@@ -131,7 +164,7 @@ function AppContent() {
         });
       });
     },
-    [isAdmin]
+    [isAdmin, isStaffSessionActive]
   );
 
   useEffect(() => {
@@ -211,16 +244,26 @@ function AppContent() {
     );
   }
 
-  const handleAddServiceToBill = (serviceName: string) => {
+  const handleAddServiceToBill = (serviceName: string, presetPrice?: number) => {
     const trimmed = serviceName.trim();
     if (!trimmed) return;
+    const formattedPrice =
+      typeof presetPrice === 'number' && Number.isFinite(presetPrice) && presetPrice > 0
+        ? String(presetPrice)
+        : '';
     setBillItems((prev) => {
       const existing = prev.find(
         (row) => row.name.toLowerCase() === trimmed.toLowerCase()
       );
       if (existing) {
         return prev.map((row) =>
-          row.id === existing.id ? { ...row, qty: row.qty + 1 } : row
+          row.id === existing.id
+            ? {
+                ...row,
+                qty: row.qty + 1,
+                rate: row.rate || formattedPrice,
+              }
+            : row
         );
       }
       return [
@@ -229,7 +272,7 @@ function AppContent() {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name: trimmed,
           qty: 1,
-          rate: '',
+          rate: formattedPrice,
         },
       ];
     });
@@ -280,6 +323,21 @@ function AppContent() {
       window.scrollTo({ top: 0, behavior: 'auto' });
       return;
     }
+    if (isStaffSessionActive) {
+      if (nextTab !== 'staff-workspace' && nextTab !== 'staff-payslips') {
+        return;
+      }
+      setWorkspaceTab(nextTab);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          document.getElementById(nextTab)?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        });
+      });
+      return;
+    }
     if (nextTab === 'services') {
       setWorkspaceTab('all');
       window.requestAnimationFrame(() => {
@@ -306,13 +364,20 @@ function AppContent() {
   const activeAdminHref =
     workspaceTab === 'services'
       ? '#services'
-      : workspaceTab === 'staff-payroll'
-        ? '#staff-payroll'
-        : workspaceTab === 'stocks'
-          ? '#stocks'
-          : workspaceTab === 'nalavariyam-register'
-            ? '#nalavariyam-register'
-            : '#billing';
+      : workspaceTab === 'settlement'
+        ? '#settlement'
+        : workspaceTab === 'staff-payroll'
+          ? '#staff-payroll'
+          : workspaceTab === 'stocks'
+            ? '#stocks'
+            : workspaceTab === 'nalavariyam-register'
+              ? '#nalavariyam-register'
+              : workspaceTab === 'data-protection'
+                ? '#data-protection'
+                : '#billing';
+
+  const activeStaffHref =
+    workspaceTab === 'staff-payslips' ? '#staff-payslips' : '#staff-workspace';
 
   const workspaceDisplayName =
     shopStaffFullName ||
@@ -341,7 +406,15 @@ function AppContent() {
         </div>
       )}
 
-      <Navbar activeWorkspaceHref={isAdminSessionActive ? activeAdminHref : undefined} />
+      <Navbar
+        activeWorkspaceHref={
+          isAdminSessionActive
+            ? activeAdminHref
+            : isStaffSessionActive
+              ? activeStaffHref
+              : undefined
+        }
+      />
 
       <main className="relative z-10">
         {isAdminSessionActive ? (
@@ -353,12 +426,56 @@ function AppContent() {
               isStaff={false}
               displayName={workspaceDisplayName}
             />
+            {backupAlertMessage && workspaceTab !== 'data-protection' && (
+              <div
+                role="alert"
+                className="border-b border-amber-300 bg-amber-50/95 px-4 py-2 text-xs text-amber-950 print:hidden"
+              >
+                <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 sm:px-2 lg:px-4">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>{backupAlertMessage}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleWorkspaceTabChange('data-protection')}
+                    className="rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-800 whitespace-nowrap"
+                  >
+                    Open Backup &amp; Vault
+                  </button>
+                </div>
+              </div>
+            )}
             <div className={workspaceTab === 'services' ? 'block' : 'hidden'}>
-              <ServicesSection
-                onAddServiceToBill={handleAddServiceToBill}
-                onAddCategoryToBill={handleAddCategoryToBill}
-                onRequestService={handleRequestService}
-              />
+              {adminServicesView === 'manage' ? (
+                <AdminServiceManagementSection
+                  onAddServiceToBill={handleAddServiceToBill}
+                  onShowPublicDirectory={() => setAdminServicesView('directory')}
+                />
+              ) : (
+                <div>
+                  <div className="border-b border-indigo-200/70 bg-white/90 py-3">
+                    <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+                      <p className="text-xs font-bold text-slate-700">
+                        Viewing 17-Counter Public Services Directory
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setAdminServicesView('manage')}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-700"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                        Back to Admin Service Management
+                      </button>
+                    </div>
+                  </div>
+                  <ServicesSection
+                    onAddServiceToBill={handleAddServiceToBill}
+                    onAddCategoryToBill={handleAddCategoryToBill}
+                    onRequestService={handleRequestService}
+                  />
+                </div>
+              )}
             </div>
             <div className={workspaceTab === 'billing' ? 'block' : 'hidden'}>
               <OnlineBillingPaymentsSection
@@ -366,6 +483,9 @@ function AppContent() {
                 setBillItems={setBillItems}
                 billSectionRef={billSectionRef}
               />
+            </div>
+            <div className={workspaceTab === 'settlement' ? 'block' : 'hidden'}>
+              <SettlementSection />
             </div>
             <div className={workspaceTab === 'staff-payroll' ? 'block' : 'hidden'}>
               <AdminStaffPayrollSection />
@@ -376,6 +496,20 @@ function AppContent() {
             <div className={workspaceTab === 'nalavariyam-register' ? 'block' : 'hidden'}>
               <NalavariyamTrackerSection />
             </div>
+            <div className={workspaceTab === 'data-protection' ? 'block' : 'hidden'}>
+              <AdminDataProtectionSection onBackupAlertChange={setBackupAlertMessage} />
+            </div>
+          </>
+        ) : isStaffSessionActive ? (
+          <>
+            <WorkspaceDock
+              activeTab={workspaceTab}
+              onSelectTab={handleWorkspaceTabChange}
+              isAdmin={false}
+              isStaff={true}
+              displayName={workspaceDisplayName}
+            />
+            <StaffAttendancePayslipSection />
           </>
         ) : (
           <>
@@ -403,38 +537,14 @@ function AppContent() {
               />
             )}
 
-            {/* Private Staff Counter: visible ONLY when verified Staff is signed in */}
-            {(authReady || isPasswordShopOwner) && isShopOwner && isStaff && (
-              <>
-                <WorkspaceDock
-                  activeTab={workspaceTab}
-                  onSelectTab={handleWorkspaceTabChange}
-                  isAdmin={false}
-                  isStaff={isStaff}
-                  displayName={workspaceDisplayName}
-                />
-                <div
-                  className={
-                    workspaceTab === 'all' ||
-                    workspaceTab === 'staff-workspace' ||
-                    workspaceTab === 'staff-payslips'
-                      ? 'block'
-                      : 'hidden print:block'
-                  }
-                >
-                  <StaffAttendancePayslipSection />
-                </div>
-              </>
-            )}
-
             <ReviewsSection />
             <ContactSection />
           </>
         )}
       </main>
 
-      {!isAdminSessionActive && <Footer />}
-      {!isAdminSessionActive && <FloatingWhatsApp />}
+      {!isAdminSessionActive && !isStaffSessionActive && <Footer />}
+      {!isAdminSessionActive && !isStaffSessionActive && <FloatingWhatsApp />}
       <LoginModal />
     </div>
   );

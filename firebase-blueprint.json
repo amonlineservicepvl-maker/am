@@ -631,6 +631,28 @@
         "updatedAtTs": {
           "type": "string",
           "format": "date-time"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "correctionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "lastCorrectedBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lastCorrectedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "auditHistory": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object"
+          }
         }
       },
       "required": [
@@ -869,52 +891,787 @@
         "createdAtTs",
         "updatedAtTs"
       ]
+    },
+    "SettlementBankAccount": {
+      "title": "SettlementBankAccount",
+      "description": "Shop owner bank account ledger record for Settlement Account Management.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "openingBalance": {
+          "type": "number"
+        },
+        "currentBalance": {
+          "type": "number"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "openingBalance",
+        "currentBalance",
+        "isDefault",
+        "createdAt",
+        "updatedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "SettlementWallet": {
+      "title": "SettlementWallet",
+      "description": "Shop owner service wallet ledger record (CSC, Rural Seva, TPT Sevai, Spice Money, Vasantham Recharge, Pay Nearby, and custom wallets).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "openingBalance": {
+          "type": "number"
+        },
+        "currentBalance": {
+          "type": "number"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "openingBalance",
+        "currentBalance",
+        "isDefault",
+        "createdAt",
+        "updatedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "SettlementTransaction": {
+      "title": "SettlementTransaction",
+      "description": "Audited ledger transaction for bank accounts, wallets, transfers, sales, expenses, and opening balance adjustments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["bank", "wallet", "daily_cash"]
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "entityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "txType": {
+          "type": "string",
+          "enum": ["credit", "debit"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["deposit", "withdrawal", "sale", "expense", "transfer", "opening_adjustment"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "balanceAfter": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "refId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtMillis": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "entityType",
+        "entityId",
+        "entityName",
+        "txType",
+        "category",
+        "amount",
+        "balanceAfter",
+        "paymentMode",
+        "remarks",
+        "refId",
+        "createdAt",
+        "createdAtMillis",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "SettlementSaleEntry": {
+      "title": "SettlementSaleEntry",
+      "description": "Shop sales entry tracked in Settlement Sales Management.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Cash", "Bank", "Wallet", "UPI"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["none", "bank", "wallet"]
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "linkedTxId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtMillis": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "serviceName",
+        "amount",
+        "paymentMode",
+        "targetType",
+        "targetId",
+        "targetName",
+        "remarks",
+        "linkedTxId",
+        "createdAt",
+        "createdAtMillis",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "SettlementExpenseEntry": {
+      "title": "SettlementExpenseEntry",
+      "description": "Shop expense entry tracked in Settlement Expense Management.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Cash", "Bank", "Wallet", "UPI"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["none", "bank", "wallet"]
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "linkedTxId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtMillis": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "category",
+        "description",
+        "amount",
+        "paymentMode",
+        "targetType",
+        "targetId",
+        "targetName",
+        "remarks",
+        "linkedTxId",
+        "createdAt",
+        "createdAtMillis",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "DailySettlementRecord": {
+      "title": "DailySettlementRecord",
+      "description": "Daily closing settlement snapshot and authorized opening balance override keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "openingBalance": {
+          "type": "number"
+        },
+        "openingBalanceOverridden": {
+          "type": "boolean"
+        },
+        "overrideReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "totalSales": {
+          "type": "number"
+        },
+        "totalExpenses": {
+          "type": "number"
+        },
+        "closingBalance": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "date",
+        "openingBalance",
+        "openingBalanceOverridden",
+        "overrideReason",
+        "totalSales",
+        "totalExpenses",
+        "closingBalance",
+        "updatedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "SettlementMetaConfig": {
+      "title": "SettlementMetaConfig",
+      "description": "Sentinel metadata document preventing duplicate seeding of default bank accounts and wallets.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defaultsInitialized": {
+          "type": "boolean"
+        },
+        "initializedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "defaultsInitialized",
+        "initializedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "ShopServiceRecord": {
+      "title": "ShopServiceRecord",
+      "description": "Admin-managed shop service catalog item with category, price, and enabled status used in Billing.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "price": {
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtMillis": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "price",
+        "enabled",
+        "createdAt",
+        "updatedAt",
+        "createdAtMillis",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Immutable append-only audit trail recording every business record creation, update, soft archive, restore, and verified backup event.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["create", "update", "archive", "restore", "backup"]
+        },
+        "collectionName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "recordId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "recordLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "actorEmail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "staff", "system"]
+        },
+        "previousSummary": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "updatedSummary": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "timestampLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtMillis": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "collectionName",
+        "recordId",
+        "recordLabel",
+        "actorEmail",
+        "actorName",
+        "actorRole",
+        "previousSummary",
+        "updatedSummary",
+        "reason",
+        "timestampLabel",
+        "createdAtMillis",
+        "createdAtTs"
+      ]
+    },
+    "DataBackupRecord": {
+      "title": "DataBackupRecord",
+      "description": "Immutable append-only verification log of daily and manual full Firestore backup snapshots with collection counts and integrity checksums.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "backupType": {
+          "type": "string",
+          "enum": ["daily_auto", "manual_export", "pre_restore"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["success", "failed"]
+        },
+        "actorEmail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "totalRecords": {
+          "type": "integer"
+        },
+        "collectionCountsJson": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "checksum": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtMillis": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "backupType",
+        "status",
+        "actorEmail",
+        "actorName",
+        "totalRecords",
+        "collectionCountsJson",
+        "checksum",
+        "fileName",
+        "errorMessage",
+        "createdAt",
+        "createdAtMillis",
+        "createdAtTs"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/CustomerProfile" },
-      "description": "Registered customer profiles readable and editable by the profile owner and listed/viewed by the shop owner."
+      "description": "Registered customer profiles readable and editable by the profile owner and listed/viewed by the shop owner. Permanent deletion disabled."
     },
     "/service_requests/{requestId}": {
       "schema": { "$ref": "#/entities/ServiceRequest" },
-      "description": "Customer service requests readable by the requesting customer and shop owner, updated by shop owner."
+      "description": "Customer service requests readable by the requesting customer and shop owner, soft-archived instead of permanently deleted."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/CustomerReview" },
-      "description": "Public customer reviews readable by anyone, creatable with valid schema, deletable only by the verified shop owner."
+      "description": "Public customer reviews readable by anyone, creatable with valid schema, soft-archivable only by the verified shop owner."
     },
     "/customer_credits/{phoneId}": {
       "schema": { "$ref": "#/entities/CustomerCreditRecord" },
-      "description": "Shop-only private customer loyalty credit records restricted to the verified shop owner."
+      "description": "Shop-only private customer loyalty credit records restricted to the verified shop owner with soft-archive protection."
     },
     "/bills/{billId}": {
       "schema": { "$ref": "#/entities/SavedBillRecord" },
-      "description": "Permanent non-deletable shop billing invoices manageable (create/update) by shop owner and readable by the linked customerUid."
+      "description": "Permanent non-deletable shop billing invoices and estimate bills manageable by shop owner and readable by the linked customerUid."
     },
     "/shop_inventory/{itemId}": {
       "schema": { "$ref": "#/entities/ShopInventoryItem" },
-      "description": "Shop-only private stocks and equipment assets register restricted to the verified shop owner."
+      "description": "Shop-only private stocks and equipment assets register restricted to the verified shop owner with soft-archive protection."
     },
     "/nalavariyam_records/{recordId}": {
       "schema": { "$ref": "#/entities/NalavariyamRecord" },
-      "description": "Shop-only private Tamil Nadu Nalavariyam customer application, registration, and renewal date tracker restricted to the verified shop owner."
+      "description": "Shop-only private Tamil Nadu Nalavariyam customer application, registration, and renewal date tracker with soft-archive protection."
     },
     "/service_enquiries/{enquiryId}": {
       "schema": { "$ref": "#/entities/ServiceEnquiry" },
-      "description": "Customer service enquiries from all storefront counters, contact forms, and mobile logins, visible privately to the verified shop owner."
+      "description": "Customer service enquiries from all storefront counters, contact forms, and mobile logins, soft-archivable by the verified shop owner."
     },
     "/staff_attendance/{recordId}": {
       "schema": { "$ref": "#/entities/StaffAttendanceRecord" },
-      "description": "Shop-only staff daily attendance records synced permanently for the verified shop owner."
+      "description": "Shop-only staff daily attendance records synced permanently for the verified shop owner with soft-archive protection."
     },
     "/staff_payslips/{payslipId}": {
       "schema": { "$ref": "#/entities/StaffPayslipRecord" },
-      "description": "Shop-only staff monthly salary payslip records synced permanently for the verified shop owner."
+      "description": "Shop-only staff monthly salary payslip records synced permanently for the verified shop owner with soft-archive protection."
     },
     "/shop_staff_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/StaffEmployeeProfileRecord" },
-      "description": "Shop-only staff employee profile and photo metadata synced permanently for the verified shop owner."
+      "description": "Shop-only staff employee profile and photo metadata synced permanently with soft-archive protection."
+    },
+    "/settlement_bank_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/SettlementBankAccount" },
+      "description": "Shop-only private bank accounts ledger restricted strictly to the verified shop owner with soft-archive protection."
+    },
+    "/settlement_wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/SettlementWallet" },
+      "description": "Shop-only private service wallets ledger restricted strictly to the verified shop owner with soft-archive protection."
+    },
+    "/settlement_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/SettlementTransaction" },
+      "description": "Shop-only audited transaction ledger for banks, wallets, transfers, reversals, and daily opening balance adjustments. Financial values immutable."
+    },
+    "/settlement_sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SettlementSaleEntry" },
+      "description": "Shop-only daily sales entries restricted strictly to the verified shop owner with soft-archive protection."
+    },
+    "/settlement_expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SettlementExpenseEntry" },
+      "description": "Shop-only daily expense entries restricted strictly to the verified shop owner with soft-archive protection."
+    },
+    "/settlement_daily/{dateId}": {
+      "schema": { "$ref": "#/entities/DailySettlementRecord" },
+      "description": "Shop-only daily settlement snapshots and opening balance carry-forward anchors keyed by YYYY-MM-DD."
+    },
+    "/settlement_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SettlementMetaConfig" },
+      "description": "Shop-only settlement initialization sentinel metadata."
+    },
+    "/shop_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ShopServiceRecord" },
+      "description": "Admin-only managed services catalog (name, category, price, enabled) surfaced in Billing with soft-archive protection."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Immutable append-only Admin audit trail recording create, update, archive, restore, and backup activity across all business data."
+    },
+    "/data_backups/{backupId}": {
+      "schema": { "$ref": "#/entities/DataBackupRecord" },
+      "description": "Immutable append-only verification ledger of daily and manual full Firestore backup snapshots."
     }
   }
 }

@@ -1,14 +1,21 @@
 import {
   collection,
-  deleteDoc,
   doc,
+  getDoc,
+  limit,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  buildArchivePatch,
+  getCurrentActorInfo,
+  logAuditEvent,
+} from './dataProtectionFirestore';
 
 export type InventoryCategory = 'stock' | 'asset';
 export type AssetCondition = 'Working' | 'Needs Service' | 'Standby';
@@ -24,6 +31,7 @@ export interface ShopInventoryItem {
   notes: string;
   updatedAt: string;
   createdAtMillis?: number;
+  isArchived?: boolean;
 }
 
 const INVENTORY_COLLECTION = 'shop_inventory';
@@ -56,15 +64,17 @@ export function subscribeToShopInventory(
   onUpdate: (items: ShopInventoryItem[]) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, INVENTORY_COLLECTION),
+    query(collection(db, INVENTORY_COLLECTION), limit(500)),
     (snapshot) => {
-      const next: ShopInventoryItem[] = snapshot.docs.map((docSnap) => {
+      const next: ShopInventoryItem[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const tsMillis =
           d.createdAtTs && typeof d.createdAtTs.toMillis === 'function'
             ? d.createdAtTs.toMillis()
             : 0;
-        return {
+        next.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
           name: typeof d.name === 'string' ? d.name : 'Shop Item',
           type: d.type === 'asset' ? 'asset' : 'stock',
@@ -81,8 +91,8 @@ export function subscribeToShopInventory(
           notes: typeof d.notes === 'string' ? d.notes : '',
           updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
           createdAtMillis: tsMillis,
-        };
-      });
+        });
+      }
       next.sort((a, b) => (b.createdAtMillis ?? 0) - (a.createdAtMillis ?? 0));
       onUpdate(next);
     },
@@ -97,23 +107,33 @@ export async function createInventoryItemInFirestore(
 ): Promise<void> {
   const safeId = sanitizeInventoryDocId(item.id);
   const path = `${INVENTORY_COLLECTION}/${safeId}`;
+  const actor = getCurrentActorInfo();
+  const payload = {
+    id: safeId,
+    name: item.name.trim().slice(0, 120),
+    type: item.type === 'asset' ? 'asset' : 'stock',
+    quantity: Math.min(1000000, Math.max(0, Math.trunc(item.quantity))),
+    unit: (item.unit.trim() || 'Units').slice(0, 40),
+    minThreshold:
+      item.type === 'stock'
+        ? Math.min(1000000, Math.max(0, Math.trunc(item.minThreshold)))
+        : 0,
+    condition: item.type === 'asset' ? item.condition : 'Working',
+    notes: item.notes.trim().slice(0, 240),
+    updatedAt: (item.updatedAt.trim() || 'Today').slice(0, 64),
+    createdBy: actor.actorEmail,
+    updatedBy: actor.actorEmail,
+    createdAtTs: serverTimestamp(),
+    updatedAtTs: serverTimestamp(),
+  };
   try {
-    await setDoc(doc(db, INVENTORY_COLLECTION, safeId), {
-      id: safeId,
-      name: item.name.trim().slice(0, 120),
-      type: item.type === 'asset' ? 'asset' : 'stock',
-      quantity: Math.min(1000000, Math.max(0, Math.trunc(item.quantity))),
-      unit: (item.unit.trim() || 'Units').slice(0, 40),
-      minThreshold:
-        item.type === 'stock'
-          ? Math.min(1000000, Math.max(0, Math.trunc(item.minThreshold)))
-          : 0,
-      condition:
-        item.type === 'asset' ? item.condition : 'Working',
-      notes: item.notes.trim().slice(0, 240),
-      updatedAt: (item.updatedAt.trim() || 'Today').slice(0, 64),
-      createdAtTs: serverTimestamp(),
-      updatedAtTs: serverTimestamp(),
+    await setDoc(doc(db, INVENTORY_COLLECTION, safeId), payload);
+    void logAuditEvent({
+      action: 'create',
+      collectionName: INVENTORY_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${payload.name} (${payload.quantity} ${payload.unit})`,
+      updatedValues: payload,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -125,34 +145,63 @@ export async function updateInventoryItemInFirestore(
 ): Promise<void> {
   const safeId = sanitizeInventoryDocId(item.id);
   const path = `${INVENTORY_COLLECTION}/${safeId}`;
+  const docRef = doc(db, INVENTORY_COLLECTION, safeId);
+  const actor = getCurrentActorInfo();
+  const payload = {
+    name: item.name.trim().slice(0, 120),
+    type: item.type === 'asset' ? 'asset' : 'stock',
+    quantity: Math.min(1000000, Math.max(0, Math.trunc(item.quantity))),
+    unit: (item.unit.trim() || 'Units').slice(0, 40),
+    minThreshold:
+      item.type === 'stock'
+        ? Math.min(1000000, Math.max(0, Math.trunc(item.minThreshold)))
+        : 0,
+    condition: item.type === 'asset' ? item.condition : 'Working',
+    notes: item.notes.trim().slice(0, 240),
+    updatedAt: (item.updatedAt.trim() || 'Today').slice(0, 64),
+    updatedBy: actor.actorEmail,
+    updatedAtTs: serverTimestamp(),
+  };
   try {
-    await updateDoc(doc(db, INVENTORY_COLLECTION, safeId), {
-      name: item.name.trim().slice(0, 120),
-      type: item.type === 'asset' ? 'asset' : 'stock',
-      quantity: Math.min(1000000, Math.max(0, Math.trunc(item.quantity))),
-      unit: (item.unit.trim() || 'Units').slice(0, 40),
-      minThreshold:
-        item.type === 'stock'
-          ? Math.min(1000000, Math.max(0, Math.trunc(item.minThreshold)))
-          : 0,
-      condition:
-        item.type === 'asset' ? item.condition : 'Working',
-      notes: item.notes.trim().slice(0, 240),
-      updatedAt: (item.updatedAt.trim() || 'Today').slice(0, 64),
-      updatedAtTs: serverTimestamp(),
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, payload);
+    void logAuditEvent({
+      action: 'update',
+      collectionName: INVENTORY_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${payload.name} (${payload.quantity} ${payload.unit})`,
+      previousValues: prev,
+      updatedValues: payload,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteInventoryItemInFirestore(id: string): Promise<void> {
+// Soft-archive stock/asset record instead of permanent deletion
+export async function deleteInventoryItemInFirestore(
+  id: string,
+  reason = 'Archived by Admin from Stocks & Assets'
+): Promise<void> {
   const safeId = sanitizeInventoryDocId(id);
   const path = `${INVENTORY_COLLECTION}/${safeId}`;
+  const docRef = doc(db, INVENTORY_COLLECTION, safeId);
   try {
-    await deleteDoc(doc(db, INVENTORY_COLLECTION, safeId));
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: INVENTORY_COLLECTION,
+      recordId: safeId,
+      recordLabel: String(prev?.name || safeId),
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

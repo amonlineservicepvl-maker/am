@@ -108,6 +108,11 @@ import {
   type BillPrintOrientation,
   type BillPrintPayload,
 } from '../utils/billPdfGenerator';
+import {
+  loadCachedShopServices,
+  subscribeToShopServices,
+  type ShopServiceItem,
+} from '../utils/shopServicesFirestore';
 import { BillPrintSizeModal } from './BillPrintSizeModal';
 
 export type { BillLineItem };
@@ -206,6 +211,12 @@ export function OnlineBillingPaymentsSection({
   const [duplicateConflictBillNo, setDuplicateConflictBillNo] = useState<string | null>(null);
   const [billHistorySearch, setBillHistorySearch] = useState('');
   const [viewingBill, setViewingBill] = useState<SavedBillRecord | null>(null);
+  const [activeBillSubTab, setActiveBillSubTab] = useState<
+    'desk' | 'history' | 'credits' | 'enquiries'
+  >('desk');
+  const [adminManagedServices, setAdminManagedServices] = useState<ShopServiceItem[]>(() =>
+    loadCachedShopServices()
+  );
 
   const smsAnchorRef = useRef<HTMLAnchorElement | null>(null);
   const migratedLegacyRef = useRef(false);
@@ -382,13 +393,36 @@ export function OnlineBillingPaymentsSection({
   const servicePickerRef = useRef<HTMLDivElement | null>(null);
   const [activeRowPickerId, setActiveRowPickerId] = useState<string | null>(null);
 
-  const flattenedBillableServices = useMemo(
-    () =>
-      ALL_BILLABLE_SERVICES.flatMap((group) =>
-        group.items.map((name) => ({ group: group.group, name }))
-      ),
-    []
-  );
+  useEffect(() => {
+    if (!isAdmin || !isFirebaseShopOwner) return;
+    const unsubscribe = subscribeToShopServices((next) => {
+      setAdminManagedServices(next);
+    });
+    return () => unsubscribe();
+  }, [isAdmin, isFirebaseShopOwner]);
+
+  const flattenedBillableServices = useMemo(() => {
+    const enabledAdmin = adminManagedServices
+      .filter((svc) => svc.enabled)
+      .map((svc) => ({
+        group: `Admin Services · ${svc.category}`,
+        name: svc.name,
+        price: svc.price,
+        isAdminService: true,
+      }));
+    const adminNameSet = new Set(enabledAdmin.map((s) => s.name.toLowerCase()));
+    const builtIn = ALL_BILLABLE_SERVICES.flatMap((group) =>
+      group.items
+        .filter((name) => !adminNameSet.has(name.toLowerCase()))
+        .map((name) => ({
+          group: group.group,
+          name,
+          price: undefined as number | undefined,
+          isAdminService: false,
+        }))
+    );
+    return [...enabledAdmin, ...builtIn];
+  }, [adminManagedServices]);
 
   const filteredServiceOptions = useMemo(() => {
     const q = serviceSearchQuery.trim().toLowerCase();
@@ -442,9 +476,20 @@ export function OnlineBillingPaymentsSection({
     }
   }, [matchedCustomer, customerName]);
 
-  const handleAddService = (serviceName: string) => {
+  const handleAddService = (serviceName: string, presetPrice?: number) => {
     const trimmed = serviceName.trim();
     if (!trimmed) return;
+    const matchedAdmin = flattenedBillableServices.find(
+      (opt) => opt.name.toLowerCase() === trimmed.toLowerCase() && typeof opt.price === 'number'
+    );
+    const resolvedPrice =
+      typeof presetPrice === 'number' && Number.isFinite(presetPrice) && presetPrice > 0
+        ? presetPrice
+        : matchedAdmin?.price;
+    const formattedPrice =
+      typeof resolvedPrice === 'number' && Number.isFinite(resolvedPrice) && resolvedPrice > 0
+        ? String(resolvedPrice)
+        : '';
     setBillError(null);
     setBillItems((prev) => {
       const existing = prev.find(
@@ -452,7 +497,13 @@ export function OnlineBillingPaymentsSection({
       );
       if (existing) {
         return prev.map((row) =>
-          row.id === existing.id ? { ...row, qty: row.qty + 1 } : row
+          row.id === existing.id
+            ? {
+                ...row,
+                qty: row.qty + 1,
+                rate: row.rate || formattedPrice,
+              }
+            : row
         );
       }
       return [
@@ -461,7 +512,7 @@ export function OnlineBillingPaymentsSection({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name: trimmed,
           qty: 1,
-          rate: '',
+          rate: formattedPrice,
         },
       ];
     });
@@ -887,10 +938,7 @@ export function OnlineBillingPaymentsSection({
     setDuplicateConflictBillNo(null);
     setSavedFeedback(null);
     setViewingBill(null);
-
-    if (billSectionRef.current) {
-      billSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    setActiveBillSubTab('desk');
   };
 
   const handleReprintSavedBill = (saved: SavedBillRecord) => {
@@ -956,7 +1004,7 @@ export function OnlineBillingPaymentsSection({
 
   const handleDeleteSavedBill = async (billNoToDelete: string) => {
     if (!isAdmin) {
-      setBillError('Only Admin can delete saved bills.');
+      setBillError('Only Admin can archive saved bills.');
       return;
     }
     setBillError(null);
@@ -978,7 +1026,9 @@ export function OnlineBillingPaymentsSection({
       if (viewingBill?.billNo === billNoToDelete) {
         setViewingBill(null);
       }
-      setVaultNotice(`Deleted Bill ${billNoToDelete}.`);
+      setVaultNotice(
+        `Archived Bill ${billNoToDelete}. Permanent deletion is disabled — restore anytime from Backup & Vault.`
+      );
     } catch (err) {
       const diagnosed = formatFriendlyFirestoreBillError(err);
       setBillError(diagnosed.message);
@@ -1116,9 +1166,7 @@ export function OnlineBillingPaymentsSection({
     ]);
     setBillError(null);
     setSavedFeedback(null);
-    if (billSectionRef.current) {
-      billSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    setActiveBillSubTab('desk');
   };
 
   const activePaperSpec = useMemo(() => getPaperSizeSpec(paperSize), [paperSize]);
@@ -1364,7 +1412,7 @@ export function OnlineBillingPaymentsSection({
     <section
       id="billing"
       ref={billSectionRef}
-      className="relative overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-blue-50/50 via-[#F7F8FF] to-violet-50/40 py-6 sm:py-8 print:overflow-visible print:border-none print:bg-white print:py-0"
+      className="relative flex flex-col overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-blue-50/50 via-[#F7F8FF] to-violet-50/40 py-2.5 sm:py-3 lg:h-[calc(100vh-134px)] lg:min-h-[600px] lg:overflow-hidden print:block print:h-auto print:min-h-0 print:overflow-visible print:border-none print:bg-white print:py-0"
     >
       <div
         aria-hidden="true"
@@ -1375,248 +1423,260 @@ export function OnlineBillingPaymentsSection({
         className="pointer-events-none absolute bottom-16 -right-24 h-72 w-72 rounded-full bg-gradient-to-tr from-pink-400/15 via-violet-300/15 to-orange-300/10 blur-3xl print:hidden"
       />
 
-      <div className="relative mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:px-8 print:max-w-none print:px-0">
-        <div className="max-w-3xl print:hidden">
-          <p className="text-xs font-bold tracking-wide uppercase">
-            <span className="bg-gradient-to-r from-violet-700 via-blue-600 to-cyan-600 bg-clip-text text-transparent">
-              Billing Counter &amp; Payments
-            </span>
-            <span aria-hidden="true" className="mx-2 text-slate-300">
-              ·
-            </span>
-            <span className="text-amber-700 normal-case">Save, Edit, UPI Pay &amp; Print</span>
-          </p>
-          <h2 className="font-display mt-2 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl [text-wrap:balance]">
-            Editable Service Billing &amp; Instant UPI Pay
-          </h2>
-          <p className="mt-2 text-sm sm:text-base text-slate-600">
-            Edit any bill line item, save invoices, scan or tap the UPI QR to pay the
-            exact bill amount, print A4/80mm receipts, and manage Customer Credits.
-          </p>
-
-          {isStaff && shopBearerToken ? (
-            <div className="glass-apple mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200/90 px-4 py-3 text-xs text-emerald-950 shadow-2xs">
-              <span>
-                Signed in via <strong>Staff Portal</strong> (
-                <strong>{shopAdminUsername ?? 'Staff'}</strong>). Create bills, accept UPI
-                payments, and sync receipts automatically.
-              </span>
-              <button
-                type="button"
-                onClick={() => openLoginModal('shop')}
-                className="inline-flex shrink-0 items-center rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-[11px] font-bold text-emerald-900 transition-colors hover:bg-emerald-50"
-              >
-                Switch to Admin
-              </button>
-            </div>
-          ) : isAdmin ? (
-            <div className="mt-4 space-y-3">
-              <div className="glass-apple flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200/80 px-4 py-3 text-xs shadow-2xs">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {isFirebaseShopOwner ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 font-bold text-emerald-900">
-                      <Cloud className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                      Firestore Cloud Sync Active ({SHOP_OWNER_EMAIL})
+      <div className="relative mx-auto flex w-full max-w-[1400px] flex-1 min-h-0 flex-col px-4 sm:px-6 lg:px-8 print:block print:max-w-none print:px-0">
+        {/* Compact Single-Screen Admin Bill Header & Sub-Tab Switcher */}
+        <div className="shrink-0 space-y-2 print:hidden">
+          <div className="glass-apple flex flex-col justify-between gap-2.5 rounded-2xl border border-indigo-200/80 px-3.5 py-2.5 shadow-2xs xl:flex-row xl:items-center">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 via-blue-600 to-cyan-500 text-white shadow-xs">
+                  <ReceiptText className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="font-display text-sm sm:text-base font-extrabold tracking-tight text-slate-950 leading-tight">
+                    Service Billing Counter &amp; Instant UPI Pay
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Current Bill:{' '}
+                    <strong className="font-extrabold tabular-nums text-violet-700">
+                      ₹<AnimatedCounter value={Math.round(billingMath.netPayable)} formatIndian />
+                    </strong>
+                    <span className="mx-1.5 text-slate-300">·</span>
+                    <span>
+                      {adminManagedServices.filter((s) => s.enabled).length} Admin Services Active
                     </span>
-                  ) : (
-                    <>
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100/95 px-2.5 py-1 font-bold text-amber-950">
-                        <Cloud className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
-                        Firestore Cloud Not Connected
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowOwnerCloudPanel((prev) => !prev)}
-                        className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-1 text-[11px] font-bold text-white shadow-2xs transition-colors hover:bg-indigo-800 whitespace-nowrap"
-                      >
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        <span>
-                          {showOwnerCloudPanel
-                            ? 'Hide Cloud Sign-In'
-                            : 'Connect Owner Cloud (Google / Email)'}
-                        </span>
-                      </button>
-                    </>
-                  )}
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/90 border border-slate-200 px-2.5 py-1 font-semibold text-slate-800">
-                    <ShieldCheck className="h-3 w-3 text-blue-700" aria-hidden="true" />
-                    Admin Full Edit &amp; Delete Enabled
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadFullBackup()}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition-colors hover:border-blue-300 hover:bg-blue-50/60 whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                    <span>Download Backup (.json)</span>
-                  </button>
-                  <input
-                    ref={backupFileInputRef}
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={(e) => void handleRestoreBackupFile(e)}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={restoringBackup}
-                    onClick={() => backupFileInputRef.current?.click()}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-800 transition-colors hover:border-emerald-300 hover:bg-emerald-50/60 disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                    <span>{restoringBackup ? 'Restoring...' : 'Restore Backup'}</span>
-                  </button>
+                  </p>
                 </div>
               </div>
 
-              {!isFirebaseShopOwner && showOwnerCloudPanel && (
-                <div className="rounded-2xl border border-indigo-200 bg-white/95 p-4 text-xs shadow-sm space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-slate-950">
-                        Connect Shop Owner Firebase Account ({SHOP_OWNER_EMAIL})
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-600">
-                        Sign in once with Google or Shop Owner Email &amp; Password to save all bills permanently to Firestore without losing your current bill.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={signingIn}
-                      onClick={() => void handleOwnerCloudGoogleConnect()}
-                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-indigo-400 hover:bg-indigo-50/40 disabled:opacity-60 whitespace-nowrap"
-                    >
-                      <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
-                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
-                      </svg>
-                      <span>{signingIn ? 'Connecting...' : 'Sign in with Google'}</span>
-                    </button>
-                  </div>
-
-                  <form
-                    onSubmit={(e) => void handleOwnerCloudEmailSubmit(e)}
-                    className="grid grid-cols-1 gap-2 sm:grid-cols-12"
-                  >
-                    <input
-                      type="email"
-                      value={ownerCloudEmail}
-                      onChange={(e) => setOwnerCloudEmail(e.target.value)}
-                      placeholder={SHOP_OWNER_EMAIL}
-                      aria-label="Shop Owner Firebase Email"
-                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-700 focus:outline-none sm:col-span-5"
-                    />
-                    <div className="relative sm:col-span-4">
-                      <input
-                        type={showOwnerCloudPassword ? 'text' : 'password'}
-                        value={ownerCloudPassword}
-                        onChange={(e) => setOwnerCloudPassword(e.target.value)}
-                        placeholder="Firebase owner password"
-                        aria-label="Shop Owner Firebase Password"
-                        className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-9 pl-3 text-xs text-slate-900 focus:border-indigo-700 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowOwnerCloudPassword((prev) => !prev)}
-                        aria-label={showOwnerCloudPassword ? 'Hide password' : 'Show password'}
-                        className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500 hover:text-slate-800"
-                      >
-                        {showOwnerCloudPassword ? (
-                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={signingIn}
-                      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 sm:col-span-3"
-                    >
-                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{signingIn ? 'Signing In...' : 'Email Sign-In'}</span>
-                    </button>
-                  </form>
-
-                  {isUnverifiedFirebaseOwner && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-                      <span>
-                        Email verification is pending for <strong>{SHOP_OWNER_EMAIL}</strong>.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await sendShopOwnerVerificationEmail();
-                          setOwnerCloudStatusMsg(res.message);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-bold text-amber-950 hover:bg-amber-100"
-                      >
-                        <MailCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Send Verification Email</span>
-                      </button>
-                    </div>
-                  )}
-
-                  {(ownerCloudStatusMsg || authError) && (
-                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-950">
-                      {ownerCloudStatusMsg || authError}
-                    </p>
-                  )}
-                </div>
+              {isFirebaseShopOwner ? (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100/90 px-2 py-1 text-[11px] font-bold text-emerald-900">
+                  <Cloud className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+                  Cloud Sync Active
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowOwnerCloudPanel((prev) => !prev)}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs transition-colors hover:bg-amber-600 whitespace-nowrap"
+                >
+                  <Lock className="h-3 w-3" aria-hidden="true" />
+                  <span>{showOwnerCloudPanel ? 'Hide Cloud Sign-In' : 'Connect Owner Cloud'}</span>
+                </button>
               )}
             </div>
-          ) : null}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="Billing console views"
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-indigo-100 bg-white/85 p-1"
+              >
+                {[
+                  { id: 'desk' as const, label: 'Bill Desk', count: null },
+                  { id: 'history' as const, label: 'Saved Bills', count: recentBills.length },
+                  { id: 'credits' as const, label: 'Credits', count: savedCustomersList.length },
+                  {
+                    id: 'enquiries' as const,
+                    label: 'Enquiries',
+                    count: combinedShopEnquiries.length,
+                  },
+                ].map((tab) => {
+                  const selected = activeBillSubTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveBillSubTab(tab.id)}
+                      className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
+                        selected
+                          ? 'bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-indigo-50 hover:text-slate-950'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      {tab.count !== null && (
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
+                            selected
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadFullBackup()}
+                  title="Download full shop backup (.json)"
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/60 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                  <span className="hidden sm:inline">Backup</span>
+                </button>
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(e) => void handleRestoreBackupFile(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={restoringBackup}
+                  onClick={() => backupFileInputRef.current?.click()}
+                  title="Restore shop backup (.json)"
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/60 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Upload className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    {restoringBackup ? 'Restoring...' : 'Restore'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {!isFirebaseShopOwner && showOwnerCloudPanel && (
+            <div className="rounded-2xl border border-indigo-200 bg-white/95 p-3.5 text-xs shadow-sm space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold text-slate-950">
+                    Connect Shop Owner Firebase Account ({SHOP_OWNER_EMAIL})
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Sign in once with Google or Shop Owner Email &amp; Password to save all bills permanently to Firestore without losing your current bill.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void handleOwnerCloudGoogleConnect()}
+                  className="inline-flex min-h-[36px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-indigo-400 hover:bg-indigo-50/40 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                  </svg>
+                  <span>{signingIn ? 'Connecting...' : 'Sign in with Google'}</span>
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => void handleOwnerCloudEmailSubmit(e)}
+                className="grid grid-cols-1 gap-2 sm:grid-cols-12"
+              >
+                <input
+                  type="email"
+                  value={ownerCloudEmail}
+                  onChange={(e) => setOwnerCloudEmail(e.target.value)}
+                  placeholder={SHOP_OWNER_EMAIL}
+                  aria-label="Shop Owner Firebase Email"
+                  className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-700 focus:outline-none sm:col-span-5"
+                />
+                <div className="relative sm:col-span-4">
+                  <input
+                    type={showOwnerCloudPassword ? 'text' : 'password'}
+                    value={ownerCloudPassword}
+                    onChange={(e) => setOwnerCloudPassword(e.target.value)}
+                    placeholder="Firebase owner password"
+                    aria-label="Shop Owner Firebase Password"
+                    className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-9 pl-3 text-xs text-slate-900 focus:border-indigo-700 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOwnerCloudPassword((prev) => !prev)}
+                    aria-label={showOwnerCloudPassword ? 'Hide password' : 'Show password'}
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500 hover:text-slate-800"
+                  >
+                    {showOwnerCloudPassword ? (
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 sm:col-span-3"
+                >
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{signingIn ? 'Signing In...' : 'Email Sign-In'}</span>
+                </button>
+              </form>
+
+              {isUnverifiedFirebaseOwner && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-950">
+                  <span>
+                    Email verification is pending for <strong>{SHOP_OWNER_EMAIL}</strong>.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await sendShopOwnerVerificationEmail();
+                      setOwnerCloudStatusMsg(res.message);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-bold text-amber-950 hover:bg-amber-100"
+                  >
+                    <MailCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Send Verification Email</span>
+                  </button>
+                </div>
+              )}
+
+              {(ownerCloudStatusMsg || authError) && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-950">
+                  {ownerCloudStatusMsg || authError}
+                </p>
+              )}
+            </div>
+          )}
 
           {vaultNotice && (
-            <div className="mt-3 flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-              <span>{vaultNotice}</span>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs font-medium text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                <span>{vaultNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVaultNotice(null)}
+                aria-label="Dismiss notice"
+                className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             </div>
           )}
         </div>
 
-        {/* Live Billing & Counter KPI Overview */}
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 print:hidden">
-          <div className="glass-apple rounded-2xl px-4 py-3.5">
-            <span className="text-[11px] font-semibold text-slate-500">Current Bill Total</span>
-            <p className="font-display mt-0.5 text-xl font-extrabold tabular-nums text-violet-700">
-              ₹<AnimatedCounter value={Math.round(billingMath.netPayable)} formatIndian />
-            </p>
-          </div>
-          <div className="glass-apple rounded-2xl px-4 py-3.5">
-            <span className="text-[11px] font-semibold text-slate-500">Saved Invoices</span>
-            <p className="font-display mt-0.5 text-xl font-extrabold tabular-nums text-blue-700">
-              <AnimatedCounter value={recentBills.length} />
-            </p>
-          </div>
-          <div className="glass-apple rounded-2xl px-4 py-3.5">
-            <span className="text-[11px] font-semibold text-slate-500">Credit Accounts</span>
-            <p className="font-display mt-0.5 text-xl font-extrabold tabular-nums text-cyan-700">
-              <AnimatedCounter value={savedCustomersList.length} />
-            </p>
-          </div>
-          <div className="glass-apple rounded-2xl px-4 py-3.5">
-            <span className="text-[11px] font-semibold text-slate-500">Service Enquiries</span>
-            <p className="font-display mt-0.5 text-xl font-extrabold tabular-nums text-pink-700">
-              <AnimatedCounter value={combinedShopEnquiries.length} />
-            </p>
-          </div>
-        </div>
-
-        {/* Two-Column POS Desk */}
-        <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12 print:mt-0 print:block">
+        {/* Two-Column POS Desk (Viewport-Fitted Single Screen) */}
+        <div
+          className={
+            activeBillSubTab === 'desk'
+              ? 'mt-2.5 grid flex-1 min-h-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:overflow-hidden print:mt-0 print:block'
+              : 'hidden print:block'
+          }
+        >
           {/* Left: Editable Billing Form */}
-          <div className="glass-apple relative overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.22)] lg:col-span-6 print:hidden">
+          <div className="glass-apple relative rounded-2xl p-4 pt-5 sm:p-5 sm:pt-6 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.22)] lg:col-span-6 lg:h-full lg:overflow-y-auto print:hidden">
             <div
-              className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500"
+              className="absolute inset-x-0 top-0 h-1.5 rounded-t-2xl bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500"
               aria-hidden="true"
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
               <div>
                 <h3 className="font-display text-lg font-extrabold text-slate-950">
                   {editingBillNo ? `Editing Bill ${editingBillNo}` : 'Billing Counter'}
@@ -1937,7 +1997,10 @@ export function OnlineBillingPaymentsSection({
                           filteredServiceOptions[servicePickerIndex] &&
                           serviceSearchQuery.trim().length > 0
                         ) {
-                          handleAddService(filteredServiceOptions[servicePickerIndex].name);
+                          handleAddService(
+                            filteredServiceOptions[servicePickerIndex].name,
+                            filteredServiceOptions[servicePickerIndex].price
+                          );
                           setServiceSearchQuery('');
                           setServicePickerOpen(false);
                         } else if (serviceSearchQuery.trim()) {
@@ -2051,7 +2114,7 @@ export function OnlineBillingPaymentsSection({
                             onMouseEnter={() => setServicePickerIndex(idx)}
                             onMouseDown={(e) => {
                               e.preventDefault();
-                              handleAddService(option.name);
+                              handleAddService(option.name, option.price);
                               setServiceSearchQuery('');
                               setServicePickerOpen(false);
                             }}
@@ -2062,12 +2125,19 @@ export function OnlineBillingPaymentsSection({
                             }`}
                           >
                             <span className="truncate">{option.name}</span>
-                            <Plus
-                              className={`h-3.5 w-3.5 shrink-0 ${
-                                isHighlighted ? 'text-indigo-600' : 'text-slate-400'
-                              }`}
-                              aria-hidden="true"
-                            />
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {typeof option.price === 'number' && option.price > 0 && (
+                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-800">
+                                  ₹{option.price}
+                                </span>
+                              )}
+                              <Plus
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isHighlighted ? 'text-indigo-600' : 'text-slate-400'
+                                }`}
+                                aria-hidden="true"
+                              />
+                            </span>
                           </button>
                         </div>
                       );
@@ -2133,13 +2203,23 @@ export function OnlineBillingPaymentsSection({
                                 onMouseDown={(e) => {
                                   e.preventDefault();
                                   handleUpdateItemName(row.id, opt.name);
+                                  if (typeof opt.price === 'number' && opt.price > 0) {
+                                    handleUpdateRate(row.id, String(opt.price));
+                                  }
                                   setActiveRowPickerId(null);
                                 }}
                                 className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-800 hover:bg-indigo-50 hover:text-indigo-950"
                               >
                                 <span className="truncate font-medium">{opt.name}</span>
-                                <span className="shrink-0 text-[10px] text-slate-400">
-                                  {opt.group}
+                                <span className="flex shrink-0 items-center gap-1.5">
+                                  {typeof opt.price === 'number' && opt.price > 0 && (
+                                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-800">
+                                      ₹{opt.price}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] text-slate-400">
+                                    {opt.group}
+                                  </span>
                                 </span>
                               </button>
                             ))}
@@ -2480,8 +2560,8 @@ export function OnlineBillingPaymentsSection({
           </div>
 
           {/* Right: Clean Executive Printable Invoice */}
-          <div className="flex flex-col justify-between lg:col-span-6">
-            <div className="glass-apple mb-3 space-y-2 rounded-2xl p-3.5 shadow-2xs print:hidden">
+          <div className="flex flex-col lg:col-span-6 lg:h-full lg:overflow-y-auto lg:pr-0.5 print:h-auto print:overflow-visible">
+            <div className="glass-apple mb-3 space-y-2 rounded-2xl p-3 shadow-2xs print:hidden">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800">
                   PDF &amp; Print Paper Size · {activePaperSpec.label} (
@@ -2703,8 +2783,11 @@ export function OnlineBillingPaymentsSection({
                       src={STUDIO_STAMP_IMAGE}
                       alt="AM Design and Online Service Center Punalvasal official stamp"
                       referrerPolicy="no-referrer"
-                      className="h-14 w-14 object-contain mix-blend-multiply print:mix-blend-normal"
+                      className="h-24 w-24 object-contain mix-blend-multiply print:mix-blend-normal"
                     />
+                    <div className="mt-2 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
+                      Authorized Signatory
+                    </div>
                     <p className="mt-1 text-[10px] font-bold text-slate-800">
                       Thank you! Visit Again
                     </p>
@@ -2970,16 +3053,19 @@ export function OnlineBillingPaymentsSection({
                         </div>
                       </div>
 
-                      <div className="flex flex-col sm:items-end sm:text-right">
+                      <div className="flex flex-col items-center text-center min-w-[210px]">
                         <img
                           src={STUDIO_STAMP_IMAGE}
                           alt="AM Design and Online Service Center Punalvasal official stamp"
                           referrerPolicy="no-referrer"
-                          className="mb-1 h-20 w-20 object-contain mix-blend-multiply print:mix-blend-normal"
+                          className="mb-2 h-32 w-32 sm:h-36 sm:w-36 object-contain mix-blend-multiply print:mix-blend-normal"
                         />
-                        <div className="mb-1 w-36 border-b border-slate-300" />
-                        <p className="text-[11px] font-bold text-slate-800">
+                        <div className="mb-1.5 w-52 border-b-2 border-slate-500" />
+                        <p className="text-xs font-extrabold text-slate-900">
                           Authorized Signatory
+                        </p>
+                        <p className="text-[10px] font-medium text-slate-600">
+                          For {BUSINESS_INFO.name}
                         </p>
                       </div>
                     </div>
@@ -3121,26 +3207,33 @@ export function OnlineBillingPaymentsSection({
           </div>
         </div>
 
-        {/* External Customer Credits Ledger (with Delete) & Saved Bills History */}
-        <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-12 print:hidden">
-            {savedCustomersList.length > 0 && (
-              <div className="glass-apple relative overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.18)] lg:col-span-5">
-                <div
-                  className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-blue-600 via-cyan-500 to-teal-400"
-                  aria-hidden="true"
-                />
-                <div className="flex items-center justify-between border-b border-indigo-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-4 w-4 text-blue-700" aria-hidden="true" />
-                    <h3 className="font-display text-base font-extrabold text-slate-950">
-                      Customer Credits Ledger
-                    </h3>
-                  </div>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {savedCustomersList.length}{' '}
-                    {savedCustomersList.length === 1 ? 'customer' : 'customers'}
-                  </span>
+        {/* Customer Credits Ledger Sub-Tab View */}
+        {activeBillSubTab === 'credits' && (
+          <div className="mt-2.5 flex-1 min-h-0 overflow-y-auto pb-2 print:hidden">
+            <div className="glass-apple relative overflow-hidden rounded-2xl p-4 pt-5 sm:p-5 sm:pt-6 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.18)]">
+              <div
+                className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-blue-600 via-cyan-500 to-teal-400"
+                aria-hidden="true"
+              />
+              <div className="flex items-center justify-between border-b border-indigo-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                  <h3 className="font-display text-base font-extrabold text-slate-950">
+                    Customer Credits Ledger
+                  </h3>
                 </div>
+                <span className="text-xs text-slate-500 tabular-nums">
+                  {savedCustomersList.length}{' '}
+                  {savedCustomersList.length === 1 ? 'customer' : 'customers'}
+                </span>
+              </div>
+
+              {savedCustomersList.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center text-xs text-slate-600">
+                  No customer credit records yet. Save a bill with a customer mobile number to automatically track loyalty credits.
+                </div>
+              ) : (
+                <>
 
                 {/* Mobile Card List */}
                 <div className="mt-3 space-y-2.5 sm:hidden">
@@ -3206,6 +3299,7 @@ export function OnlineBillingPaymentsSection({
                                 onClick={() => {
                                   setCustomerPhone(cust.phone);
                                   setCustomerName(cust.name);
+                                  setActiveBillSubTab('desk');
                                 }}
                                 className="inline-flex min-h-[36px] items-center rounded-md border border-blue-200 bg-white px-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                               >
@@ -3333,6 +3427,7 @@ export function OnlineBillingPaymentsSection({
                                     onClick={() => {
                                       setCustomerPhone(cust.phone);
                                       setCustomerName(cust.name);
+                                      setActiveBillSubTab('desk');
                                     }}
                                     className="text-xs font-semibold text-blue-700 hover:underline"
                                   >
@@ -3394,14 +3489,16 @@ export function OnlineBillingPaymentsSection({
                     </tbody>
                   </table>
                 </div>
-              </div>
-            )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
-            <div
-              className={`glass-apple relative overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(16,185,129,0.2)] ${
-                savedCustomersList.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
-              }`}
-            >
+        {/* Saved Bills History Sub-Tab View */}
+        {activeBillSubTab === 'history' && (
+          <div className="mt-2.5 flex-1 min-h-0 overflow-y-auto pb-2 print:hidden">
+            <div className="glass-apple relative overflow-hidden rounded-2xl p-4 pt-5 sm:p-5 sm:pt-6 shadow-[0_18px_40px_-20px_rgba(16,185,129,0.2)]">
               <div
                 className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500"
                 aria-hidden="true"
@@ -3603,9 +3700,9 @@ export function OnlineBillingPaymentsSection({
                                       <button
                                         type="button"
                                         onClick={() => void handleDeleteSavedBill(bill.billNo)}
-                                        className="rounded bg-rose-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-800"
+                                        className="rounded bg-amber-700 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-amber-800"
                                       >
-                                        Confirm
+                                        Archive
                                       </button>
                                       <button
                                         type="button"
@@ -3619,11 +3716,12 @@ export function OnlineBillingPaymentsSection({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteBillNo(bill.billNo)}
-                                      aria-label={`Delete bill ${bill.billNo}`}
-                                      className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"
+                                      aria-label={`Archive bill ${bill.billNo}`}
+                                      title="Archive bill (restorable in Backup & Vault)"
+                                      className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline"
                                     >
                                       <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                      <span>Delete</span>
+                                      <span>Archive</span>
                                     </button>
                                   ))}
                               </div>
@@ -3637,32 +3735,39 @@ export function OnlineBillingPaymentsSection({
               )}
             </div>
           </div>
+        )}
 
-        {/* All Incoming Customer Service Enquiries & Portal Requests */}
-        {combinedShopEnquiries.length > 0 && (
-          <div className="glass-apple relative mt-8 overflow-hidden rounded-3xl p-4 pt-6 sm:p-6 sm:pt-7 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.2)] print:hidden">
-            <div
-              className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-violet-600 via-pink-500 to-orange-500"
-              aria-hidden="true"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
-              <div className="flex items-center gap-2">
-                <ClipboardList className="h-4 w-4 text-violet-700" aria-hidden="true" />
-                <div>
-                  <h3 className="font-display text-base font-extrabold text-slate-950">
-                    All Customer Service Enquiries &amp; Requests
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Every enquiry from service counters, customer portal, and contact form
-                  </p>
+        {/* Service Enquiries Sub-Tab View */}
+        {activeBillSubTab === 'enquiries' && (
+          <div className="mt-2.5 flex-1 min-h-0 overflow-y-auto pb-2 print:hidden">
+            <div className="glass-apple relative overflow-hidden rounded-2xl p-4 pt-5 sm:p-5 sm:pt-6 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.2)]">
+              <div
+                className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-violet-600 via-pink-500 to-orange-500"
+                aria-hidden="true"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <ClipboardList className="h-4 w-4 text-violet-700" aria-hidden="true" />
+                  <div>
+                    <h3 className="font-display text-base font-extrabold text-slate-950">
+                      All Customer Service Enquiries &amp; Requests
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Every enquiry from service counters, customer portal, and contact form
+                    </p>
+                  </div>
                 </div>
+                <span className="text-xs font-bold tabular-nums text-violet-700">
+                  {combinedShopEnquiries.length} total
+                </span>
               </div>
-              <span className="text-xs font-bold tabular-nums text-violet-700">
-                {combinedShopEnquiries.length} total
-              </span>
-            </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {combinedShopEnquiries.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center text-xs text-slate-600">
+                  No incoming customer enquiries or portal service requests right now.
+                </div>
+              ) : (
+                <div className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {combinedShopEnquiries.map((item) => {
                 const portalTarget = findOfficialPortalByServiceName(item.serviceName);
                 return (
@@ -3852,6 +3957,8 @@ export function OnlineBillingPaymentsSection({
                   </div>
                 );
               })}
+                </div>
+              )}
             </div>
           </div>
         )}

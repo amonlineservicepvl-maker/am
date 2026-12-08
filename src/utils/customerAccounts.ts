@@ -1,7 +1,8 @@
 import {
   collection,
-  deleteDoc,
   doc,
+  getDoc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -12,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { SavedBillRecord } from './customerCredits';
+import { buildArchivePatch, logAuditEvent } from './dataProtectionFirestore';
 
 export type ServiceRequestStatus = 'Pending' | 'In Progress' | 'Ready' | 'Completed';
 
@@ -109,11 +111,13 @@ export function subscribeToAllCustomerProfiles(
   onUpdate: (profiles: CustomerProfile[]) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, USERS_COLLECTION),
+    query(collection(db, USERS_COLLECTION), limit(500)),
     (snapshot) => {
-      const list: CustomerProfile[] = snapshot.docs.map((docSnap) => {
+      const list: CustomerProfile[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
-        return {
+        if (d.isArchived === true) continue;
+        list.push({
           uid: typeof d.uid === 'string' ? d.uid : docSnap.id,
           email: typeof d.email === 'string' ? d.email : '',
           name: typeof d.name === 'string' ? d.name : 'Customer',
@@ -121,8 +125,8 @@ export function subscribeToAllCustomerProfiles(
           village: typeof d.village === 'string' ? d.village : '',
           role: 'customer',
           createdAt: typeof d.createdAt === 'string' ? d.createdAt : '',
-        };
-      });
+        });
+      }
       list.sort((a, b) => a.name.localeCompare(b.name));
       onUpdate(list);
     },
@@ -138,18 +142,21 @@ export function subscribeToCustomerServiceRequests(
 ): Unsubscribe {
   const q = query(
     collection(db, REQUESTS_COLLECTION),
-    where('customerUid', '==', uid)
+    where('customerUid', '==', uid),
+    limit(200)
   );
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: ServiceRequestRecord[] = snapshot.docs.map((docSnap) => {
+      const list: ServiceRequestRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const tsMillis =
           d.createdAtTs && typeof d.createdAtTs.toMillis === 'function'
             ? d.createdAtTs.toMillis()
             : 0;
-        return {
+        list.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
           customerUid: typeof d.customerUid === 'string' ? d.customerUid : uid,
           customerName: typeof d.customerName === 'string' ? d.customerName : 'Customer',
@@ -164,8 +171,8 @@ export function subscribeToCustomerServiceRequests(
               : 'Pending',
           createdAt: typeof d.createdAt === 'string' ? d.createdAt : '',
           createdAtMillis: tsMillis,
-        };
-      });
+        });
+      }
       list.sort((a, b) => (b.createdAtMillis ?? 0) - (a.createdAtMillis ?? 0));
       onUpdate(list);
     },
@@ -179,15 +186,17 @@ export function subscribeToAllServiceRequests(
   onUpdate: (requests: ServiceRequestRecord[]) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, REQUESTS_COLLECTION),
+    query(collection(db, REQUESTS_COLLECTION), limit(500)),
     (snapshot) => {
-      const list: ServiceRequestRecord[] = snapshot.docs.map((docSnap) => {
+      const list: ServiceRequestRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const tsMillis =
           d.createdAtTs && typeof d.createdAtTs.toMillis === 'function'
             ? d.createdAtTs.toMillis()
             : 0;
-        return {
+        list.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
           customerUid: typeof d.customerUid === 'string' ? d.customerUid : '',
           customerName: typeof d.customerName === 'string' ? d.customerName : 'Customer',
@@ -202,8 +211,8 @@ export function subscribeToAllServiceRequests(
               : 'Pending',
           createdAt: typeof d.createdAt === 'string' ? d.createdAt : '',
           createdAtMillis: tsMillis,
-        };
-      });
+        });
+      }
       list.sort((a, b) => (b.createdAtMillis ?? 0) - (a.createdAtMillis ?? 0));
       onUpdate(list);
     },
@@ -244,24 +253,51 @@ export async function updateServiceRequestStatusInFirestore(
 ): Promise<void> {
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
   const path = `${REQUESTS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, REQUESTS_COLLECTION, safeId);
   try {
-    await updateDoc(doc(db, REQUESTS_COLLECTION, safeId), {
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, {
       status,
       notes: notes.trim().slice(0, 500),
       updatedAtTs: serverTimestamp(),
+    });
+    void logAuditEvent({
+      action: 'update',
+      collectionName: REQUESTS_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.customerName || 'Customer')} · ${String(prev?.serviceName || safeId)}`,
+      previousValues: { status: prev?.status, notes: prev?.notes },
+      updatedValues: { status, notes: notes.trim().slice(0, 500) },
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteServiceRequestInFirestore(id: string): Promise<void> {
+// Soft-archive customer service request instead of permanent deletion
+export async function deleteServiceRequestInFirestore(
+  id: string,
+  reason = 'Archived instead of permanently deleted'
+): Promise<void> {
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
   const path = `${REQUESTS_COLLECTION}/${safeId}`;
+  const docRef = doc(db, REQUESTS_COLLECTION, safeId);
   try {
-    await deleteDoc(doc(db, REQUESTS_COLLECTION, safeId));
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: REQUESTS_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.customerName || 'Customer')} · ${String(prev?.serviceName || safeId)}`,
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -271,13 +307,16 @@ export function subscribeToCustomerOwnBills(
 ): Unsubscribe {
   const q = query(
     collection(db, BILLS_COLLECTION),
-    where('customerUid', '==', uid)
+    where('customerUid', '==', uid),
+    limit(200)
   );
   return onSnapshot(
     q,
     (snapshot) => {
-      const next: SavedBillRecord[] = snapshot.docs.map((docSnap) => {
+      const next: SavedBillRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const tsMillis =
           d.updatedAtTs && typeof d.updatedAtTs.toMillis === 'function'
             ? d.updatedAtTs.toMillis()
@@ -292,7 +331,7 @@ export function subscribeToCustomerOwnBills(
               rate: typeof item.rate === 'string' ? item.rate : '',
             }))
           : [];
-        return {
+        next.push({
           billNo: typeof d.billNo === 'string' ? d.billNo : docSnap.id,
           date: typeof d.date === 'string' ? d.date : '',
           customerUid: typeof d.customerUid === 'string' ? d.customerUid : uid,
@@ -318,8 +357,8 @@ export function subscribeToCustomerOwnBills(
           pointsRedeemed:
             typeof d.pointsRedeemed === 'number' ? Math.trunc(d.pointsRedeemed) : 0,
           createdAtMillis: tsMillis,
-        };
-      });
+        });
+      }
       next.sort((a, b) => (b.createdAtMillis ?? 0) - (a.createdAtMillis ?? 0));
       onUpdate(next);
     },
@@ -389,10 +428,12 @@ export function subscribeToAllServiceEnquiries(
   onUpdate: (enquiries: ServiceEnquiryRecord[]) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, ENQUIRIES_COLLECTION),
+    query(collection(db, ENQUIRIES_COLLECTION), limit(500)),
     (snapshot) => {
-      const list: ServiceEnquiryRecord[] = snapshot.docs.map((docSnap) => {
+      const list: ServiceEnquiryRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const tsMillis =
           d.createdAtTs && typeof d.createdAtTs.toMillis === 'function'
             ? d.createdAtTs.toMillis()
@@ -405,7 +446,7 @@ export function subscribeToAllServiceEnquiries(
             : 'Service Counter';
         const loginType: ServiceEnquiryLoginType =
           d.loginType === 'mobile' || d.loginType === 'google' ? d.loginType : 'guest';
-        return {
+        list.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
           customerName: typeof d.customerName === 'string' ? d.customerName : 'Customer',
           customerPhone: typeof d.customerPhone === 'string' ? d.customerPhone : '',
@@ -425,8 +466,8 @@ export function subscribeToAllServiceEnquiries(
               : 'Pending',
           createdAt: typeof d.createdAt === 'string' ? d.createdAt : '',
           createdAtMillis: tsMillis,
-        };
-      });
+        });
+      }
       list.sort((a, b) => (b.createdAtMillis ?? 0) - (a.createdAtMillis ?? 0));
       onUpdate(list);
     },
@@ -443,24 +484,51 @@ export async function updateServiceEnquiryStatusInFirestore(
 ): Promise<void> {
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
   const path = `${ENQUIRIES_COLLECTION}/${safeId}`;
+  const docRef = doc(db, ENQUIRIES_COLLECTION, safeId);
   try {
-    await updateDoc(doc(db, ENQUIRIES_COLLECTION, safeId), {
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, {
       status,
       notes: notes.trim().slice(0, 500),
       updatedAtTs: serverTimestamp(),
+    });
+    void logAuditEvent({
+      action: 'update',
+      collectionName: ENQUIRIES_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.customerName || 'Customer')} · ${String(prev?.serviceName || safeId)}`,
+      previousValues: { status: prev?.status, notes: prev?.notes },
+      updatedValues: { status, notes: notes.trim().slice(0, 500) },
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteServiceEnquiryInFirestore(id: string): Promise<void> {
+// Soft-archive customer service enquiry instead of permanent deletion
+export async function deleteServiceEnquiryInFirestore(
+  id: string,
+  reason = 'Archived by Admin from Service Enquiries'
+): Promise<void> {
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
   const path = `${ENQUIRIES_COLLECTION}/${safeId}`;
+  const docRef = doc(db, ENQUIRIES_COLLECTION, safeId);
   try {
-    await deleteDoc(doc(db, ENQUIRIES_COLLECTION, safeId));
+    const prevSnap = await getDoc(docRef);
+    const prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: ENQUIRIES_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.customerName || 'Customer')} · ${String(prev?.serviceName || safeId)}`,
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

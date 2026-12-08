@@ -1,9 +1,10 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
+  limit,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -16,6 +17,11 @@ import {
   OperationType,
   SHOP_OWNER_EMAIL,
 } from '../firebase';
+import {
+  buildArchivePatch,
+  getCurrentActorInfo,
+  logAuditEvent,
+} from './dataProtectionFirestore';
 
 export interface BillLineItem {
   id: string;
@@ -33,10 +39,12 @@ export interface CustomerCreditRecord {
   totalSpent: number;
   lastBillNo: string;
   lastUpdated: string;
+  isArchived?: boolean;
 }
 
 export interface SavedBillRecord {
   billNo: string;
+  docType?: 'bill' | 'estimate';
   date: string;
   customerUid?: string;
   customerPhone: string;
@@ -56,6 +64,7 @@ export interface SavedBillRecord {
   pointsEarned: number;
   pointsRedeemed: number;
   createdAtMillis?: number;
+  isArchived?: boolean;
 }
 
 export class DuplicateBillError extends Error {
@@ -189,11 +198,12 @@ export function subscribeToCustomerCredits(
   onUpdate: (records: Record<string, CustomerCreditRecord>) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, CUSTOMERS_COLLECTION),
+    query(collection(db, CUSTOMERS_COLLECTION), limit(1000)),
     (snapshot) => {
       const map: Record<string, CustomerCreditRecord> = {};
       for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const phone = typeof d.phone === 'string' ? d.phone : docSnap.id;
         map[phone] = {
           phone,
@@ -224,11 +234,14 @@ export async function upsertCustomerCreditInFirestore(
   if (cleanPhone.length < 10) return;
   const path = `${CUSTOMERS_COLLECTION}/${cleanPhone}`;
   const docRef = doc(db, CUSTOMERS_COLLECTION, cleanPhone);
+  const actor = getCurrentActorInfo();
 
   let existsInFirestore = false;
+  let previousData: Record<string, unknown> | undefined;
   try {
     const existingSnap = await getDoc(docRef);
     existsInFirestore = existingSnap.exists();
+    previousData = existingSnap.exists() ? existingSnap.data() : undefined;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -241,6 +254,8 @@ export async function upsertCustomerCreditInFirestore(
     totalSpent: Math.max(0, Number(record.totalSpent.toFixed(2))),
     lastBillNo: sanitizeBillDocId(record.lastBillNo),
     lastUpdated: (record.lastUpdated || 'Today').slice(0, 64),
+    isArchived: false,
+    updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
 
@@ -250,6 +265,7 @@ export async function upsertCustomerCreditInFirestore(
     } else {
       await setDoc(docRef, {
         phone: cleanPhone,
+        createdBy: actor.actorEmail,
         ...mutablePayload,
       });
     }
@@ -260,16 +276,41 @@ export async function upsertCustomerCreditInFirestore(
       path
     );
   }
+
+  void logAuditEvent({
+    action: existsInFirestore ? 'update' : 'create',
+    collectionName: CUSTOMERS_COLLECTION,
+    recordId: cleanPhone,
+    recordLabel: `${mutablePayload.name} (${cleanPhone})`,
+    previousValues: previousData,
+    updatedValues: mutablePayload,
+  });
 }
 
-export async function deleteCustomerCreditInFirestore(phone: string): Promise<void> {
+// Soft-archive customer credit ledger (permanent deletion disabled)
+export async function deleteCustomerCreditInFirestore(
+  phone: string,
+  reason = 'Archived by Admin from Customer Credits'
+): Promise<void> {
   const cleanPhone = phone.replace(/\D/g, '').slice(0, 15);
   if (!cleanPhone) return;
   const path = `${CUSTOMERS_COLLECTION}/${cleanPhone}`;
+  const docRef = doc(db, CUSTOMERS_COLLECTION, cleanPhone);
   try {
-    await deleteDoc(doc(db, CUSTOMERS_COLLECTION, cleanPhone));
+    const existingSnap = await getDoc(docRef);
+    const prev = existingSnap.exists() ? existingSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: CUSTOMERS_COLLECTION,
+      recordId: cleanPhone,
+      recordLabel: `${String(prev?.name || 'Customer')} (${cleanPhone})`,
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -277,10 +318,12 @@ export function subscribeToSavedBills(
   onUpdate: (bills: SavedBillRecord[]) => void
 ): Unsubscribe {
   return onSnapshot(
-    collection(db, BILLS_COLLECTION),
+    query(collection(db, BILLS_COLLECTION), limit(1000)),
     (snapshot) => {
-      const next: SavedBillRecord[] = snapshot.docs.map((docSnap) => {
+      const next: SavedBillRecord[] = [];
+      for (const docSnap of snapshot.docs) {
         const d = docSnap.data();
+        if (d.isArchived === true) continue;
         const tsMillis =
           d.updatedAtTs && typeof d.updatedAtTs.toMillis === 'function'
             ? d.updatedAtTs.toMillis()
@@ -312,8 +355,9 @@ export function subscribeToSavedBills(
             ? d.totalAmount
             : netPayable;
 
-        return {
+        next.push({
           billNo: typeof d.billNo === 'string' ? d.billNo : docSnap.id,
+          docType: d.docType === 'estimate' ? 'estimate' : 'bill',
           date: typeof d.date === 'string' ? d.date : '',
           customerUid: typeof d.customerUid === 'string' ? d.customerUid : '',
           customerPhone: typeof d.customerPhone === 'string' ? d.customerPhone : '',
@@ -342,8 +386,8 @@ export function subscribeToSavedBills(
           pointsRedeemed:
             typeof d.pointsRedeemed === 'number' ? Math.trunc(d.pointsRedeemed) : 0,
           createdAtMillis: tsMillis,
-        };
-      });
+        });
+      }
       next.sort((a, b) => (b.createdAtMillis ?? 0) - (a.createdAtMillis ?? 0));
       onUpdate(next);
     },
@@ -365,6 +409,7 @@ export async function upsertSavedBillInFirestore(
   const cleanBillNo = sanitizeBillDocId(bill.billNo);
   const path = `${BILLS_COLLECTION}/${cleanBillNo}`;
   const docRef = doc(db, BILLS_COLLECTION, cleanBillNo);
+  const actor = getCurrentActorInfo();
 
   const cleanItems = bill.items.slice(0, 50).map((item, idx) => ({
     id: (item.id || `row-${idx}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64),
@@ -378,9 +423,11 @@ export async function upsertSavedBillInFirestore(
   }
 
   let existsInFirestore = false;
+  let previousData: Record<string, unknown> | undefined;
   try {
     const existingSnap = await getDoc(docRef);
     existsInFirestore = existingSnap.exists();
+    previousData = existingSnap.exists() ? existingSnap.data() : undefined;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -410,6 +457,7 @@ export async function upsertSavedBillInFirestore(
       : safeNetPayable;
 
   const mutablePayload = {
+    docType: bill.docType === 'estimate' ? 'estimate' : 'bill',
     date: (bill.date.trim() || 'Today').slice(0, 64),
     customerUid: (bill.customerUid ?? '').trim().slice(0, 128),
     customerPhone: bill.customerPhone.slice(0, 20),
@@ -428,6 +476,7 @@ export async function upsertSavedBillInFirestore(
     totalAmount: safeTotalAmount,
     pointsEarned: Math.max(0, Math.trunc(bill.pointsEarned || 0)),
     pointsRedeemed: Math.max(0, Math.trunc(bill.pointsRedeemed || 0)),
+    updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
 
@@ -437,6 +486,7 @@ export async function upsertSavedBillInFirestore(
     } else {
       await setDoc(docRef, {
         billNo: cleanBillNo,
+        createdBy: actor.actorEmail,
         ...mutablePayload,
         createdAtTs: serverTimestamp(),
       });
@@ -448,16 +498,42 @@ export async function upsertSavedBillInFirestore(
       path
     );
   }
+
+  void logAuditEvent({
+    action: existsInFirestore ? 'update' : 'create',
+    collectionName: BILLS_COLLECTION,
+    recordId: cleanBillNo,
+    recordLabel: `${cleanBillNo} · ${mutablePayload.customerName} (₹${safeNetPayable.toFixed(2)})`,
+    previousValues: previousData,
+    updatedValues: mutablePayload,
+  });
+
   return { billNo: cleanBillNo, updated: existsInFirestore };
 }
 
-export async function deleteSavedBillInFirestore(billNo: string): Promise<void> {
+// Soft-archive saved bill (permanent deletion disabled; remains permanently stored in Firestore)
+export async function deleteSavedBillInFirestore(
+  billNo: string,
+  reason = 'Archived by Admin from Saved Bills History'
+): Promise<void> {
   const cleanBillNo = sanitizeBillDocId(billNo);
   const path = `${BILLS_COLLECTION}/${cleanBillNo}`;
+  const docRef = doc(db, BILLS_COLLECTION, cleanBillNo);
   try {
-    await deleteDoc(doc(db, BILLS_COLLECTION, cleanBillNo));
+    const existingSnap = await getDoc(docRef);
+    const prev = existingSnap.exists() ? existingSnap.data() : undefined;
+    await updateDoc(docRef, buildArchivePatch(reason));
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: BILLS_COLLECTION,
+      recordId: cleanBillNo,
+      recordLabel: `${cleanBillNo} · ${String(prev?.customerName || 'Customer')}`,
+      previousValues: prev,
+      updatedValues: { isArchived: true },
+      reason,
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

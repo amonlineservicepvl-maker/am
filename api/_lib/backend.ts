@@ -190,6 +190,18 @@ interface ShopTokenPayload {
 
 export type AttendanceStatus = 'Present' | 'Half Day' | 'Leave' | 'Absent';
 
+export interface AttendanceAuditEntry {
+  correctedAt: string;
+  correctedBy: string;
+  previousStatus: AttendanceStatus;
+  newStatus: AttendanceStatus;
+  previousCheckIn: string;
+  newCheckIn: string;
+  previousCheckOut: string;
+  newCheckOut: string;
+  reason: string;
+}
+
 export interface StaffAttendanceRecord {
   id: string;
   staffUsername: string;
@@ -202,6 +214,11 @@ export interface StaffAttendanceRecord {
   markedBy: 'staff' | 'admin';
   updatedAt: string;
   createdAtMillis: number;
+  locked?: boolean;
+  correctionReason?: string;
+  lastCorrectedBy?: string;
+  lastCorrectedAt?: string;
+  auditHistory?: AttendanceAuditEntry[];
 }
 
 export interface StaffPayslipRecord {
@@ -1895,11 +1912,25 @@ export function createApiApp(): express.Express {
     (req: AuthenticatedShopRequest, res) => {
       const store = readWorkspace();
       const isAdminSession = req.shopUser?.role === 'admin';
+      const activeCredits: Record<string, Record<string, unknown>> = {};
+      if (isAdminSession) {
+        for (const [k, v] of Object.entries(store.credits)) {
+          if (v && (v as Record<string, unknown>).isArchived !== true) {
+            activeCredits[k] = v;
+          }
+        }
+      }
       res.json({
-        credits: isAdminSession ? store.credits : {},
-        bills: isAdminSession ? Object.values(store.bills) : [],
-        inventory: isAdminSession ? Object.values(store.inventory) : [],
-        nalavariyam: isAdminSession ? Object.values(store.nalavariyam) : [],
+        credits: activeCredits,
+        bills: isAdminSession
+          ? Object.values(store.bills).filter((b) => (b as Record<string, unknown>)?.isArchived !== true)
+          : [],
+        inventory: isAdminSession
+          ? Object.values(store.inventory).filter((i) => (i as Record<string, unknown>)?.isArchived !== true)
+          : [],
+        nalavariyam: isAdminSession
+          ? Object.values(store.nalavariyam).filter((n) => (n as Record<string, unknown>)?.isArchived !== true)
+          : [],
       });
     }
   );
@@ -1926,16 +1957,23 @@ export function createApiApp(): express.Express {
     '/api/shop-data/credits/:phone',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
+    (req: AuthenticatedShopRequest, res) => {
       const key = sanitizeDocKey(req.params.phone, 20);
       if (!key) {
         res.status(400).json({ error: 'Invalid phone key.' });
         return;
       }
       const store = readWorkspace();
-      delete store.credits[key];
-      writeWorkspace(store);
-      res.json({ ok: true });
+      if (store.credits[key]) {
+        store.credits[key] = {
+          ...store.credits[key],
+          isArchived: true,
+          archivedAt: new Date().toISOString(),
+          archivedBy: req.shopUser?.sub ?? 'Admin',
+        };
+        writeWorkspace(store);
+      }
+      res.json({ ok: true, archived: true });
     }
   );
 
@@ -1953,6 +1991,7 @@ export function createApiApp(): express.Express {
       const store = readWorkspace();
       store.bills[key] = {
         ...body,
+        isArchived: false,
         createdAtMillis:
           typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
       };
@@ -1965,16 +2004,23 @@ export function createApiApp(): express.Express {
     '/api/shop-data/bills/:billNo',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
+    (req: AuthenticatedShopRequest, res) => {
       const key = sanitizeDocKey(req.params.billNo, 64);
       if (!key) {
         res.status(400).json({ error: 'Invalid bill number.' });
         return;
       }
       const store = readWorkspace();
-      delete store.bills[key];
-      writeWorkspace(store);
-      res.json({ ok: true });
+      if (store.bills[key]) {
+        store.bills[key] = {
+          ...store.bills[key],
+          isArchived: true,
+          archivedAt: new Date().toISOString(),
+          archivedBy: req.shopUser?.sub ?? 'Admin',
+        };
+        writeWorkspace(store);
+      }
+      res.json({ ok: true, archived: true });
     }
   );
 
@@ -2002,13 +2048,18 @@ export function createApiApp(): express.Express {
   );
 
   app.post('/api/shop-data/restore-snapshot', requireShopBearerAuth, (req: AuthenticatedShopRequest, res) => {
+    const isAdminUser = req.shopUser?.role === 'admin';
+    if (!isAdminUser) {
+      res.status(403).json({ error: 'Admin Portal access required for this action.' });
+      return;
+    }
+
     const body = req.body as Record<string, unknown> | undefined;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid backup snapshot payload.' });
       return;
     }
 
-    const isAdminUser = req.shopUser?.role === 'admin';
     const currentStaffLower = (req.shopUser?.sub ?? '').trim().toLowerCase();
     const store = readWorkspace();
     const restoredCounts = {
@@ -2021,7 +2072,7 @@ export function createApiApp(): express.Express {
       staffProfiles: 0,
     };
 
-    if (body.credits && typeof body.credits === 'object' && !Array.isArray(body.credits)) {
+    if (isAdminUser && body.credits && typeof body.credits === 'object' && !Array.isArray(body.credits)) {
       for (const [rawKey, rawVal] of Object.entries(body.credits as Record<string, unknown>)) {
         const key = sanitizeDocKey(rawKey, 20);
         if (!key || !rawVal || typeof rawVal !== 'object') continue;
@@ -2032,7 +2083,7 @@ export function createApiApp(): express.Express {
       }
     }
 
-    if (Array.isArray(body.bills)) {
+    if (isAdminUser && Array.isArray(body.bills)) {
       for (const item of body.bills) {
         if (!item || typeof item !== 'object') continue;
         const rec = item as Record<string, unknown>;
@@ -2047,7 +2098,7 @@ export function createApiApp(): express.Express {
       }
     }
 
-    if (Array.isArray(body.inventory)) {
+    if (isAdminUser && Array.isArray(body.inventory)) {
       for (const item of body.inventory) {
         if (!item || typeof item !== 'object') continue;
         const rec = item as Record<string, unknown>;
@@ -2062,7 +2113,7 @@ export function createApiApp(): express.Express {
       }
     }
 
-    if (Array.isArray(body.nalavariyam)) {
+    if (isAdminUser && Array.isArray(body.nalavariyam)) {
       for (const item of body.nalavariyam) {
         if (!item || typeof item !== 'object') continue;
         const rec = item as Record<string, unknown>;
@@ -2077,7 +2128,7 @@ export function createApiApp(): express.Express {
       }
     }
 
-    if (Array.isArray(body.attendance)) {
+    if (isAdminUser && Array.isArray(body.attendance)) {
       for (const item of body.attendance) {
         if (!item || typeof item !== 'object') continue;
         const rec = item as Partial<StaffAttendanceRecord>;
@@ -2088,9 +2139,6 @@ export function createApiApp(): express.Express {
           typeof rec.staffUsername !== 'string' ||
           typeof rec.date !== 'string'
         ) {
-          continue;
-        }
-        if (!isAdminUser && rec.staffUsername.trim().toLowerCase() !== currentStaffLower) {
           continue;
         }
         store.attendance[key] = {
@@ -2108,12 +2156,17 @@ export function createApiApp(): express.Express {
               ? rec.status
               : 'Present',
           notes: typeof rec.notes === 'string' ? rec.notes : '',
-          markedBy: isAdminUser && rec.markedBy === 'admin' ? 'admin' : 'staff',
+          markedBy: rec.markedBy === 'admin' ? 'admin' : 'staff',
           updatedAt:
             typeof rec.updatedAt === 'string'
               ? rec.updatedAt
               : `${getTodayIstDate()} ${getNowIstTime()}`,
           createdAtMillis: typeof rec.createdAtMillis === 'number' ? rec.createdAtMillis : Date.now(),
+          locked: true,
+          ...(typeof rec.correctionReason === 'string' ? { correctionReason: rec.correctionReason.slice(0, 300) } : {}),
+          ...(typeof rec.lastCorrectedBy === 'string' ? { lastCorrectedBy: rec.lastCorrectedBy.slice(0, 80) } : {}),
+          ...(typeof rec.lastCorrectedAt === 'string' ? { lastCorrectedAt: rec.lastCorrectedAt.slice(0, 64) } : {}),
+          ...(Array.isArray(rec.auditHistory) ? { auditHistory: rec.auditHistory.slice(0, 50) } : {}),
         };
         restoredCounts.attendance += 1;
       }
@@ -2255,16 +2308,23 @@ export function createApiApp(): express.Express {
     '/api/shop-data/inventory/:id',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
+    (req: AuthenticatedShopRequest, res) => {
       const key = sanitizeDocKey(req.params.id, 128);
       if (!key) {
         res.status(400).json({ error: 'Invalid item id.' });
         return;
       }
       const store = readWorkspace();
-      delete store.inventory[key];
-      writeWorkspace(store);
-      res.json({ ok: true });
+      if (store.inventory[key]) {
+        store.inventory[key] = {
+          ...store.inventory[key],
+          isArchived: true,
+          archivedAt: new Date().toISOString(),
+          archivedBy: req.shopUser?.sub ?? 'Admin',
+        };
+        writeWorkspace(store);
+      }
+      res.json({ ok: true, archived: true });
     }
   );
 
@@ -2283,6 +2343,7 @@ export function createApiApp(): express.Express {
       store.nalavariyam[key] = {
         ...body,
         id: key,
+        isArchived: false,
         createdAtMillis:
           typeof body.createdAtMillis === 'number' ? body.createdAtMillis : Date.now(),
       };
@@ -2295,16 +2356,23 @@ export function createApiApp(): express.Express {
     '/api/shop-data/nalavariyam/:id',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
+    (req: AuthenticatedShopRequest, res) => {
       const key = sanitizeDocKey(req.params.id, 128);
       if (!key) {
         res.status(400).json({ error: 'Invalid record id.' });
         return;
       }
       const store = readWorkspace();
-      delete store.nalavariyam[key];
-      writeWorkspace(store);
-      res.json({ ok: true });
+      if (store.nalavariyam[key]) {
+        store.nalavariyam[key] = {
+          ...store.nalavariyam[key],
+          isArchived: true,
+          archivedAt: new Date().toISOString(),
+          archivedBy: req.shopUser?.sub ?? 'Admin',
+        };
+        writeWorkspace(store);
+      }
+      res.json({ ok: true, archived: true });
     }
   );
 
@@ -2321,8 +2389,12 @@ export function createApiApp(): express.Express {
       const role = req.shopUser?.role ?? 'staff';
       const staffProfile = resolveStaffMetadata(username, store);
 
-      const allAttendance = Object.values(store.attendance);
-      const allPayslips = Object.values(store.payslips);
+      const allAttendance = Object.values(store.attendance).filter(
+        (rec) => (rec as unknown as Record<string, unknown>)?.isArchived !== true
+      );
+      const allPayslips = Object.values(store.payslips).filter(
+        (slip) => (slip as unknown as Record<string, unknown>)?.isArchived !== true
+      );
 
       const attendance = (
         role === 'admin'
@@ -2549,9 +2621,10 @@ export function createApiApp(): express.Express {
       const docId = sanitizeDocKey(`${staffMeta.username}__${requestedDate}`, 128);
 
       const existing = store.attendance[docId];
-      if (existing && existing.markedBy === 'admin' && req.shopUser?.role !== 'admin') {
+      if (existing && req.shopUser?.role !== 'admin') {
         res.status(409).json({
-          error: `Attendance for ${requestedDate} (${existing.status}) was already finalized by Admin.`,
+          error: `Attendance for ${requestedDate} (${existing.status}) is already submitted and permanently locked. Only Admin can edit or correct it.`,
+          locked: true,
         });
         return;
       }
@@ -2573,6 +2646,8 @@ export function createApiApp(): express.Express {
         markedBy: existing?.markedBy === 'admin' ? 'admin' : 'staff',
         updatedAt: new Date().toISOString(),
         createdAtMillis: existing?.createdAtMillis ?? Date.now(),
+        locked: true,
+        ...(existing?.auditHistory ? { auditHistory: existing.auditHistory } : {}),
       };
 
       store.attendance[docId] = record;
@@ -2585,9 +2660,18 @@ export function createApiApp(): express.Express {
     '/api/staff/attendance/check-out',
     requireShopBearerAuth,
     (req: AuthenticatedShopRequest, res) => {
+      if (req.shopUser?.role !== 'admin') {
+        res.status(403).json({
+          error:
+            'Attendance is permanently locked after submission. Only Admin can edit or correct attendance entries.',
+          locked: true,
+        });
+        return;
+      }
+
       const username = req.shopUser?.sub ?? '';
       if (!username) {
-        res.status(401).json({ error: 'Staff session missing.' });
+        res.status(401).json({ error: 'Session missing.' });
         return;
       }
 
@@ -2614,6 +2698,7 @@ export function createApiApp(): express.Express {
         checkOutTime: nowTime,
         notes: notes || existing.notes,
         updatedAt: new Date().toISOString(),
+        locked: true,
       };
       store.attendance[docId] = updated;
       writeWorkspace(store);
@@ -2651,12 +2736,12 @@ export function createApiApp(): express.Express {
         ? resolveStaffMetadata(envStaffUser, store)
         : null;
 
-      const attendance = Object.values(store.attendance).sort(
-        (a, b) => b.date.localeCompare(a.date) || b.createdAtMillis - a.createdAtMillis
-      );
-      const payslips = Object.values(store.payslips).sort(
-        (a, b) => b.month.localeCompare(a.month) || b.createdAtMillis - a.createdAtMillis
-      );
+      const attendance = Object.values(store.attendance)
+        .filter((rec) => (rec as unknown as Record<string, unknown>)?.isArchived !== true)
+        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAtMillis - a.createdAtMillis);
+      const payslips = Object.values(store.payslips)
+        .filter((slip) => (slip as unknown as Record<string, unknown>)?.isArchived !== true)
+        .sort((a, b) => b.month.localeCompare(a.month) || b.createdAtMillis - a.createdAtMillis);
 
       res.json({
         todayIst: getTodayIstDate(),
@@ -2673,8 +2758,10 @@ export function createApiApp(): express.Express {
     '/api/admin/attendance/:id',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
-      const body = req.body as Partial<StaffAttendanceRecord> | undefined;
+    (req: AuthenticatedShopRequest, res) => {
+      const body = req.body as
+        | (Partial<StaffAttendanceRecord> & { correctionReason?: unknown })
+        | undefined;
       const staffUsername =
         typeof body?.staffUsername === 'string' ? body.staffUsername.trim() : '';
       const date = typeof body?.date === 'string' ? body.date.trim() : '';
@@ -2699,6 +2786,43 @@ export function createApiApp(): express.Express {
 
       const store = readWorkspace();
       const existing = store.attendance[docId];
+      const nextCheckIn =
+        typeof body?.checkInTime === 'string' ? body.checkInTime.trim().slice(0, 32) : '';
+      const nextCheckOut =
+        typeof body?.checkOutTime === 'string'
+          ? body.checkOutTime.trim().slice(0, 32)
+          : '';
+      const correctionReason =
+        typeof body?.correctionReason === 'string'
+          ? body.correctionReason.trim().slice(0, 300)
+          : '';
+      const adminActor = (req.shopUser?.sub || 'admin').slice(0, 80);
+      const nowIso = new Date().toISOString();
+
+      const priorHistory: AttendanceAuditEntry[] = Array.isArray(existing?.auditHistory)
+        ? existing.auditHistory.slice(0, 49)
+        : [];
+      const auditHistory: AttendanceAuditEntry[] = existing
+        ? [
+            {
+              correctedAt: nowIso,
+              correctedBy: adminActor,
+              previousStatus: existing.status,
+              newStatus: status,
+              previousCheckIn: existing.checkInTime || '',
+              newCheckIn: nextCheckIn,
+              previousCheckOut: existing.checkOutTime || '',
+              newCheckOut: nextCheckOut,
+              reason:
+                correctionReason ||
+                (existing.status !== status
+                  ? `Changed status from ${existing.status} to ${status}`
+                  : 'Updated attendance details by Admin'),
+            },
+            ...priorHistory,
+          ]
+        : priorHistory;
+
       const record: StaffAttendanceRecord = {
         id: docId,
         staffUsername: staffMeta.username,
@@ -2707,17 +2831,30 @@ export function createApiApp(): express.Express {
             ? body.staffName.trim().slice(0, 80)
             : staffMeta.fullName,
         date,
-        checkInTime:
-          typeof body?.checkInTime === 'string' ? body.checkInTime.trim().slice(0, 32) : '',
-        checkOutTime:
-          typeof body?.checkOutTime === 'string'
-            ? body.checkOutTime.trim().slice(0, 32)
-            : '',
+        checkInTime: nextCheckIn,
+        checkOutTime: nextCheckOut,
         status,
         notes: typeof body?.notes === 'string' ? body.notes.trim().slice(0, 240) : '',
         markedBy: 'admin',
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
         createdAtMillis: existing?.createdAtMillis ?? Date.now(),
+        locked: true,
+        ...(existing
+          ? {
+              correctionReason:
+                correctionReason ||
+                `Admin updated ${existing.status} -> ${status}`,
+              lastCorrectedBy: adminActor,
+              lastCorrectedAt: nowIso,
+            }
+          : existing === undefined && correctionReason
+            ? {
+                correctionReason,
+                lastCorrectedBy: adminActor,
+                lastCorrectedAt: nowIso,
+              }
+            : {}),
+        ...(auditHistory.length > 0 ? { auditHistory } : {}),
       };
 
       store.attendance[docId] = record;
@@ -2730,16 +2867,20 @@ export function createApiApp(): express.Express {
     '/api/admin/attendance/:id',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
+    (req: AuthenticatedShopRequest, res) => {
       const key = sanitizeDocKey(req.params.id, 128);
       if (!key) {
         res.status(400).json({ error: 'Invalid attendance record id.' });
         return;
       }
       const store = readWorkspace();
-      delete store.attendance[key];
-      writeWorkspace(store);
-      res.json({ ok: true });
+      if (store.attendance[key]) {
+        (store.attendance[key] as unknown as Record<string, unknown>).isArchived = true;
+        (store.attendance[key] as unknown as Record<string, unknown>).archivedAt = new Date().toISOString();
+        (store.attendance[key] as unknown as Record<string, unknown>).archivedBy = req.shopUser?.sub ?? 'Admin';
+        writeWorkspace(store);
+      }
+      res.json({ ok: true, archived: true });
     }
   );
 
@@ -2827,16 +2968,20 @@ export function createApiApp(): express.Express {
     '/api/admin/payslips/:id',
     requireShopBearerAuth,
     requireAdminOnly,
-    (req, res) => {
+    (req: AuthenticatedShopRequest, res) => {
       const key = sanitizeDocKey(req.params.id, 128);
       if (!key) {
         res.status(400).json({ error: 'Invalid payslip id.' });
         return;
       }
       const store = readWorkspace();
-      delete store.payslips[key];
-      writeWorkspace(store);
-      res.json({ ok: true });
+      if (store.payslips[key]) {
+        (store.payslips[key] as unknown as Record<string, unknown>).isArchived = true;
+        (store.payslips[key] as unknown as Record<string, unknown>).archivedAt = new Date().toISOString();
+        (store.payslips[key] as unknown as Record<string, unknown>).archivedBy = req.shopUser?.sub ?? 'Admin';
+        writeWorkspace(store);
+      }
+      res.json({ ok: true, archived: true });
     }
   );
 

@@ -12,7 +12,9 @@ import {
   EyeOff,
   FileSpreadsheet,
   GraduationCap,
+  History,
   KeyRound,
+  Lock,
   Mail,
   MapPin,
   MessageSquare,
@@ -273,6 +275,8 @@ export function AdminStaffPayrollSection() {
   const [attCheckIn, setAttCheckIn] = useState('09:30 AM');
   const [attCheckOut, setAttCheckOut] = useState('07:30 PM');
   const [attNotes, setAttNotes] = useState('');
+  const [attCorrectionReason, setAttCorrectionReason] = useState('');
+  const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [savingAttendance, setSavingAttendance] = useState(false);
 
   // Tab 3: Salary & Pay Slip Entry
@@ -857,6 +861,9 @@ export function AdminStaffPayrollSection() {
         checkOutTime: attStatus === 'Leave' || attStatus === 'Absent' ? '' : attCheckOut.trim(),
         status: attStatus,
         notes: attNotes.trim(),
+        ...(attCorrectionReason.trim()
+          ? { correctionReason: attCorrectionReason.trim() }
+          : {}),
       });
       const nextAtt = mergeByIdPreserveAll([saved], attendanceRecords).sort((a, b) =>
         b.date.localeCompare(a.date)
@@ -867,9 +874,12 @@ export function AdminStaffPayrollSection() {
         await upsertStaffAttendanceInFirestore(saved, alreadyExists).catch(() => {});
       }
       setSuccess(
-        `Saved ${saved.status} attendance for ${saved.staffName} on ${saved.date}.`
+        alreadyExists
+          ? `Corrected ${saved.staffName} (${saved.date}) to ${saved.status} & logged Admin audit trail.`
+          : `Saved ${saved.status} attendance for ${saved.staffName} on ${saved.date}.`
       );
       setAttNotes('');
+      setAttCorrectionReason('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save attendance.');
     } finally {
@@ -894,9 +904,11 @@ export function AdminStaffPayrollSection() {
       setAttendanceRecords(nextAtt);
       saveVaultSectionPatch({ attendance: nextAtt });
       setConfirmDeleteAttendanceId(null);
-      setSuccess('Attendance entry removed.');
+      setSuccess(
+        'Attendance entry archived safely (restorable anytime from Backup & Vault).'
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete attendance entry.');
+      setError(err instanceof Error ? err.message : 'Unable to archive attendance entry.');
     }
   };
 
@@ -924,6 +936,11 @@ export function AdminStaffPayrollSection() {
         checkOutTime: isWorking ? existing?.checkOutTime || '' : '',
         status: nextStatus,
         notes: existing?.notes || '',
+        ...(existing
+          ? {
+              correctionReason: `Admin quick correction: ${existing.status} -> ${nextStatus}`,
+            }
+          : {}),
       });
       const nextAtt = mergeByIdPreserveAll([saved], attendanceRecords).sort((a, b) =>
         b.date.localeCompare(a.date)
@@ -1116,9 +1133,11 @@ export function AdminStaffPayrollSection() {
       if (editingPayslipId === id) {
         setEditingPayslipId(null);
       }
-      setSuccess('Pay slip record deleted.');
+      setSuccess(
+        'Pay slip record archived safely (restorable anytime from Backup & Vault).'
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete pay slip.');
+      setError(err instanceof Error ? err.message : 'Unable to archive pay slip.');
     }
   };
 
@@ -2670,6 +2689,26 @@ export function AdminStaffPayrollSection() {
                       />
                     </div>
 
+                    <div>
+                      <label
+                        htmlFor="admin-att-correction-reason"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        Admin Correction Reason (Audit Trail)
+                      </label>
+                      <input
+                        id="admin-att-correction-reason"
+                        type="text"
+                        value={attCorrectionReason}
+                        onChange={(e) => setAttCorrectionReason(e.target.value)}
+                        placeholder="e.g., Staff marked Absent by mistake, verified present"
+                        className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Staff entries lock automatically after submission. Every Admin edit records a timestamped audit entry.
+                      </p>
+                    </div>
+
                     <button
                       type="submit"
                       disabled={savingAttendance || staffOptions.length === 0}
@@ -2677,7 +2716,7 @@ export function AdminStaffPayrollSection() {
                     >
                       <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>
-                        {savingAttendance ? 'Saving Attendance...' : 'Save Attendance'}
+                        {savingAttendance ? 'Saving Attendance...' : 'Save / Correct Attendance'}
                       </span>
                     </button>
                   </form>
@@ -2753,81 +2792,135 @@ export function AdminStaffPayrollSection() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {filteredAttendance.map((rec) => (
-                              <tr key={rec.id} className="hover:bg-slate-50/80">
-                                <td className="py-2.5 pr-2 font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                                  {rec.date}
-                                </td>
-                                <td className="py-2.5 px-2 font-semibold text-slate-900">
-                                  {rec.staffName}
-                                  {rec.notes && (
-                                    <span className="block text-[11px] font-normal text-slate-500">
-                                      {rec.notes}
+                            {filteredAttendance.map((rec) => {
+                              const auditCount = rec.auditHistory?.length ?? 0;
+                              const isAuditExpanded = expandedAuditId === rec.id;
+                              return (
+                                <tr key={rec.id} className="align-top hover:bg-slate-50/80">
+                                  <td className="py-2.5 pr-2 font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                                    <div>{rec.date}</div>
+                                    <span className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-700">
+                                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                      <span>Locked</span>
                                     </span>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                                  {rec.checkInTime || '—'} / {rec.checkOutTime || '—'}
-                                </td>
-                                <td className="py-2.5 px-2 whitespace-nowrap">
-                                  <span
-                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${getAttendanceBadgeClass(
-                                      rec.status
-                                    )}`}
-                                  >
-                                    {rec.status}
-                                  </span>
-                                </td>
-                                <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
-                                  {rec.markedBy === 'admin' ? 'Admin' : 'Staff Portal'}
-                                </td>
-                                <td className="py-2.5 pl-2 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setAttStaffUsername(rec.staffUsername);
-                                        setAttDate(rec.date);
-                                        setAttStatus(rec.status);
-                                        setAttCheckIn(rec.checkInTime);
-                                        setAttCheckOut(rec.checkOutTime);
-                                        setAttNotes(rec.notes);
-                                      }}
-                                      className="font-semibold text-blue-700 hover:underline"
-                                    >
-                                      Edit
-                                    </button>
-                                    {confirmDeleteAttendanceId === rec.id ? (
-                                      <span className="inline-flex items-center gap-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => void handleDeleteAttendance(rec.id)}
-                                          className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-700"
-                                        >
-                                          Confirm
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteAttendanceId(null)}
-                                          className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-                                        >
-                                          Cancel
-                                        </button>
+                                  </td>
+                                  <td className="py-2.5 px-2 font-semibold text-slate-900">
+                                    <div>{rec.staffName}</div>
+                                    {rec.notes && (
+                                      <span className="block text-[11px] font-normal text-slate-500">
+                                        {rec.notes}
                                       </span>
-                                    ) : (
+                                    )}
+                                    {auditCount > 0 && isAuditExpanded && (
+                                      <div className="mt-2 space-y-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 p-2.5 text-[11px] font-normal text-slate-700">
+                                        <p className="font-bold text-indigo-950">
+                                          Admin Correction Audit History ({auditCount})
+                                        </p>
+                                        {rec.auditHistory?.map((entry, idx) => (
+                                          <div
+                                            key={`${rec.id}-audit-${idx}`}
+                                            className="rounded-lg border border-indigo-100 bg-white p-2"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-1 font-semibold text-slate-900">
+                                              <span>
+                                                {entry.previousStatus} → {entry.newStatus}
+                                              </span>
+                                              <span className="font-mono text-[10px] text-slate-500">
+                                                {entry.correctedAt.replace('T', ' ').slice(0, 19)} UTC · @{entry.correctedBy}
+                                              </span>
+                                            </div>
+                                            {entry.reason && (
+                                              <p className="mt-0.5 text-[11px] text-slate-600">
+                                                Reason: {entry.reason}
+                                              </p>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                                    {rec.checkInTime || '—'} / {rec.checkOutTime || '—'}
+                                  </td>
+                                  <td className="py-2.5 px-2 whitespace-nowrap">
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${getAttendanceBadgeClass(
+                                        rec.status
+                                      )}`}
+                                    >
+                                      {rec.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-2 text-slate-600 whitespace-nowrap">
+                                    <div>
+                                      {rec.markedBy === 'admin' ? 'Admin' : 'Staff Portal'}
+                                    </div>
+                                    {auditCount > 0 && (
                                       <button
                                         type="button"
-                                        onClick={() => setConfirmDeleteAttendanceId(rec.id)}
-                                        aria-label={`Delete attendance record ${rec.date}`}
-                                        className="text-slate-400 hover:text-rose-700"
+                                        onClick={() =>
+                                          setExpandedAuditId(isAuditExpanded ? null : rec.id)
+                                        }
+                                        className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:underline"
                                       >
-                                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <History className="h-3 w-3" aria-hidden="true" />
+                                        <span>
+                                          {isAuditExpanded
+                                            ? 'Hide Audit'
+                                            : `${auditCount} Edit${auditCount > 1 ? 's' : ''}`}
+                                        </span>
                                       </button>
                                     )}
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
+                                  </td>
+                                  <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAttStaffUsername(rec.staffUsername);
+                                          setAttDate(rec.date);
+                                          setAttStatus(rec.status);
+                                          setAttCheckIn(rec.checkInTime);
+                                          setAttCheckOut(rec.checkOutTime);
+                                          setAttNotes(rec.notes);
+                                          setAttCorrectionReason('');
+                                        }}
+                                        className="font-semibold text-blue-700 hover:underline"
+                                      >
+                                        Correct
+                                      </button>
+                                      {confirmDeleteAttendanceId === rec.id ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => void handleDeleteAttendance(rec.id)}
+                                            className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                                          >
+                                            Confirm
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteAttendanceId(null)}
+                                            className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteAttendanceId(rec.id)}
+                                          aria-label={`Delete attendance record ${rec.date}`}
+                                          className="text-slate-400 hover:text-rose-700"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -3292,9 +3385,9 @@ export function AdminStaffPayrollSection() {
                                 <button
                                   type="button"
                                   onClick={() => void handleDeletePayslip(slip.id)}
-                                  className="inline-flex min-h-[34px] items-center rounded-md bg-rose-600 px-2.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                                  className="inline-flex min-h-[34px] items-center rounded-md bg-amber-600 px-2.5 text-[11px] font-bold text-white hover:bg-amber-700"
                                 >
-                                  Confirm Delete
+                                  Confirm Archive
                                 </button>
                                 <button
                                   type="button"
@@ -3308,8 +3401,9 @@ export function AdminStaffPayrollSection() {
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeletePayslipId(slip.id)}
-                                aria-label={`Delete payslip ${slip.payslipNo}`}
-                                className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-rose-700"
+                                aria-label={`Archive payslip ${slip.payslipNo}`}
+                                title="Archive payslip (restorable in Backup & Vault)"
+                                className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 hover:border-amber-200 hover:bg-amber-50 hover:text-amber-700"
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>

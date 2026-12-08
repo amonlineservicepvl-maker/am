@@ -3,9 +3,10 @@ import {
   Briefcase,
   CalendarCheck2,
   ClipboardCheck,
+  DatabaseBackup,
   FileSpreadsheet,
   KeyRound,
-  LayoutGrid,
+  Landmark,
   ReceiptText,
   ShieldCheck,
   Users,
@@ -20,9 +21,11 @@ export type WorkspaceTabId =
   | 'staff-payslips'
   | 'services'
   | 'billing'
+  | 'settlement'
   | 'staff-payroll'
   | 'stocks'
-  | 'nalavariyam-register';
+  | 'nalavariyam-register'
+  | 'data-protection';
 
 interface WorkspaceDockProps {
   activeTab: WorkspaceTabId;
@@ -53,13 +56,6 @@ export function WorkspaceDock({
     if (isStaff && !isAdmin) {
       list.push(
         {
-          id: 'all',
-          label: 'All Modules',
-          shortLabel: 'All',
-          icon: LayoutGrid,
-          accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
-        },
-        {
           id: 'staff-workspace',
           label: 'Attendance',
           shortLabel: 'Attendance',
@@ -72,13 +68,6 @@ export function WorkspaceDock({
           shortLabel: 'Pay Slips',
           icon: FileSpreadsheet,
           accentGradient: 'from-violet-600 via-indigo-600 to-blue-500',
-        },
-        {
-          id: 'services',
-          label: 'Shop Services',
-          shortLabel: 'Services',
-          icon: Briefcase,
-          accentGradient: 'from-pink-600 via-rose-500 to-orange-500',
         }
       );
     }
@@ -100,6 +89,13 @@ export function WorkspaceDock({
           accentGradient: 'from-violet-600 via-blue-600 to-cyan-500',
         },
         {
+          id: 'settlement',
+          label: 'Settlement',
+          shortLabel: 'Settlement',
+          icon: Landmark,
+          accentGradient: 'from-indigo-600 via-violet-600 to-cyan-500',
+        },
+        {
           id: 'staff-payroll',
           label: 'Staff & Pay',
           shortLabel: 'Staff & Pay',
@@ -119,6 +115,13 @@ export function WorkspaceDock({
           shortLabel: 'Nalavariyam',
           icon: ClipboardCheck,
           accentGradient: 'from-cyan-600 to-blue-600',
+        },
+        {
+          id: 'data-protection',
+          label: 'Backup & Vault',
+          shortLabel: 'Vault',
+          icon: DatabaseBackup,
+          accentGradient: 'from-emerald-600 via-teal-600 to-cyan-600',
         }
       );
     }

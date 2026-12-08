@@ -23,15 +23,16 @@ const CUSTOMER_NAV_LINKS = [
 const ADMIN_NAV_LINKS = [
   { label: 'Services', href: '#services' },
   { label: 'Billing', href: '#billing' },
+  { label: 'Settlement', href: '#settlement' },
   { label: 'Staff & Pay', href: '#staff-payroll' },
   { label: 'Stocks', href: '#stocks' },
   { label: 'Nalavariyam', href: '#nalavariyam-register' },
+  { label: 'Backup & Vault', href: '#data-protection' },
 ];
 
 const STAFF_NAV_LINKS = [
   { label: 'Attendance', href: '#staff-workspace' },
   { label: 'Pay Slips', href: '#staff-payslips' },
-  { label: 'Services', href: '#services' },
 ];
 
 export function dispatchWorkspaceFocus(href: string) {
@@ -82,13 +83,13 @@ export function Navbar({ activeWorkspaceHref }: NavbarProps = {}) {
   }, [navLinks]);
 
   const effectiveActiveHref =
-    isAdmin && activeWorkspaceHref ? activeWorkspaceHref : activeHref;
+    (isAdmin || isStaff) && activeWorkspaceHref ? activeWorkspaceHref : activeHref;
 
   const handleLinkClick = (
     event: MouseEvent<HTMLAnchorElement>,
     href: string
   ) => {
-    if (isAdmin) {
+    if (isAdmin || isStaff) {
       event.preventDefault();
     }
     dispatchWorkspaceFocus(href);

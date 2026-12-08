@@ -262,6 +262,18 @@ export interface StaffAccountSummary {
 
 export type AttendanceStatus = 'Present' | 'Half Day' | 'Leave' | 'Absent';
 
+export interface AttendanceAuditEntry {
+  correctedAt: string;
+  correctedBy: string;
+  previousStatus: AttendanceStatus;
+  newStatus: AttendanceStatus;
+  previousCheckIn: string;
+  newCheckIn: string;
+  previousCheckOut: string;
+  newCheckOut: string;
+  reason: string;
+}
+
 export interface StaffAttendanceRecord {
   id: string;
   staffUsername: string;
@@ -274,6 +286,11 @@ export interface StaffAttendanceRecord {
   markedBy: 'staff' | 'admin';
   updatedAt: string;
   createdAtMillis: number;
+  locked?: boolean;
+  correctionReason?: string;
+  lastCorrectedBy?: string;
+  lastCorrectedAt?: string;
+  auditHistory?: AttendanceAuditEntry[];
 }
 
 export interface StaffPayslipRecord {
@@ -510,6 +527,7 @@ export async function saveAdminAttendanceRecord(
     checkOutTime: string;
     status: AttendanceStatus;
     notes: string;
+    correctionReason?: string;
   }
 ): Promise<StaffAttendanceRecord> {
   const res = await fetch(apiUrl(`/api/admin/attendance/${encodeURIComponent(record.id)}`), {

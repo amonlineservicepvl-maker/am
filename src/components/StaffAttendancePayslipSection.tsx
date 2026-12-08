@@ -11,7 +11,6 @@ import {
   FileText,
   GraduationCap,
   Lock,
-  LogOut,
   Mail,
   MapPin,
   Pencil,
@@ -47,7 +46,6 @@ import {
   restoreWorkspaceSnapshotOnServer,
   saveStaffEmployeeProfile,
   staffMarkCheckIn,
-  staffMarkCheckOut,
   type AttendanceStatus,
   type StaffAttendanceRecord,
   type StaffEmployeeProfile,
@@ -365,6 +363,12 @@ export function StaffAttendancePayslipSection() {
     statusToMark: AttendanceStatus
   ) => {
     if (!targetDate) return;
+    if (attendanceByDate.has(targetDate)) {
+      setError(
+        `Attendance for ${targetDate} is already submitted and permanently locked. Only Admin can edit or correct it.`
+      );
+      return;
+    }
     setSelectedDate(targetDate);
     setSubmittingDate(targetDate);
     setError(null);
@@ -385,10 +389,10 @@ export function StaffAttendancePayslipSection() {
       });
       setFeedback(
         record.status === 'Absent'
-          ? `Marked ABSENT for ${record.date}. Synced to Admin Portal.`
+          ? `Marked ABSENT for ${record.date} and permanently locked. Synced to Admin Portal.`
           : `Marked ${record.status.toUpperCase()} for ${record.date}${
               record.checkInTime ? ` (${record.checkInTime})` : ''
-            }. Synced to Admin Portal.`
+            } and permanently locked. Synced to Admin Portal.`
       );
       if (targetDate === activeDate) {
         setDutyNotes('');
@@ -404,39 +408,12 @@ export function StaffAttendancePayslipSection() {
     targetDate: string,
     currentRec?: StaffAttendanceRecord
   ) => {
-    if (targetDate > todayIst || currentRec?.markedBy === 'admin') return;
-    const nextStatus: AttendanceStatus = !currentRec
-      ? 'Present'
-      : currentRec.status === 'Present'
-        ? 'Absent'
-        : currentRec.status === 'Absent'
-          ? 'Half Day'
-          : 'Present';
-    void handleMarkDateStatus(targetDate, nextStatus);
-  };
-
-  const handleCheckOut = async () => {
-    setSubmittingDate(todayIst);
-    setError(null);
-    setFeedback(null);
-    try {
-      const record = await staffMarkCheckOut(shopBearerToken, {
-        notes: dutyNotes.trim(),
-      });
-      setAttendance((prev) =>
-        prev.map((item) => (item.id === record.id ? record : item))
-      );
-      const vault = loadPermanentVault();
-      saveVaultSectionPatch({
-        attendance: mergeByIdPreserveAll([record], vault.attendance),
-      });
-      setFeedback(`Check-Out saved at ${record.checkOutTime} (${record.date}).`);
-      setDutyNotes('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not mark check-out.');
-    } finally {
-      setSubmittingDate(null);
+    if (targetDate > todayIst) return;
+    setSelectedDate(targetDate);
+    if (currentRec) {
+      return;
     }
+    void handleMarkDateStatus(targetDate, 'Present');
   };
 
   const handlePhotoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -500,12 +477,7 @@ export function StaffAttendancePayslipSection() {
 
   const displayName =
     staffProfile?.fullName || shopStaffFullName || shopAdminUsername || 'Staff';
-  const lockedByAdmin = selectedDateRecord?.markedBy === 'admin';
-  const canCheckOutToday =
-    activeDate === todayIst &&
-    selectedDateRecord &&
-    (selectedDateRecord.status === 'Present' ||
-      selectedDateRecord.status === 'Half Day');
+  const isDateLocked = Boolean(selectedDateRecord);
   const hasSavedProfile = Boolean(
     staffProfile?.photoDataUrl ||
       staffProfile?.profileUpdatedAt ||
@@ -549,14 +521,14 @@ export function StaffAttendancePayslipSection() {
               </span>
             </p>
             <h2 className="font-display mt-1.5 text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
-              {displayName} — Attendance, Pay Slips &amp; Services
+              {displayName} — Attendance &amp; Pay Slips
             </h2>
             <p className="mt-1 text-sm text-slate-600">
               Attendance month cycle:{' '}
               <strong className="font-semibold text-blue-800">{cycleRange.rangeLabel}</strong>{' '}
-              (20th to 20th · {cycleRange.totalDays} days). Click any date box below to mark{' '}
+              (20th to 20th · {cycleRange.totalDays} days). Mark{' '}
               <strong className="text-emerald-700">Present</strong> or{' '}
-              <strong className="text-rose-700">Absent</strong>.
+              <strong className="text-rose-700">Absent</strong> once per date — entries lock immediately after submission.
             </p>
           </div>
 
@@ -589,7 +561,7 @@ export function StaffAttendancePayslipSection() {
           </div>
         </div>
 
-        {/* Staff Quick Workspace Bar: Attendance + Pay Slips + Services */}
+        {/* Staff Quick Workspace Bar: Attendance + Pay Slips */}
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <a
             href="#staff-attendance-sheet"
@@ -604,13 +576,6 @@ export function StaffAttendancePayslipSection() {
           >
             <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Pay Slips ({payslips.length})</span>
-          </a>
-          <a
-            href="#services"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/90 px-3.5 py-1.5 text-xs font-bold text-violet-900 transition-colors hover:bg-violet-600 hover:text-white whitespace-nowrap"
-          >
-            <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Shop Services</span>
           </a>
         </div>
 
@@ -1159,35 +1124,44 @@ export function StaffAttendancePayslipSection() {
                   htmlFor="staff-duty-notes"
                   className="block text-[11px] font-semibold text-slate-700"
                 >
-                  Shift / Leave Note (Optional)
+                  Shift / Leave Note (Optional — enter before submitting)
                 </label>
                 <input
                   id="staff-duty-notes"
                   type="text"
-                  disabled={lockedByAdmin}
+                  disabled={isDateLocked}
                   value={dutyNotes}
                   onChange={(e) => setDutyNotes(e.target.value)}
-                  placeholder="e.g., Morning counter shift OR Leave reason"
-                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 disabled:bg-slate-100 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  placeholder={
+                    isDateLocked
+                      ? 'Entry locked — contact Admin for corrections'
+                      : 'e.g., Morning counter shift OR Leave reason'
+                  }
+                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
                 />
               </div>
 
-              {lockedByAdmin ? (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                  Attendance for {activeDate} was finalized by Admin and cannot be
-                  changed here.
-                </p>
+              {isDateLocked ? (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50/95 px-3.5 py-3 text-xs font-medium text-amber-950">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  <div>
+                    <p className="font-bold text-amber-950">
+                      Attendance Permanently Locked for {activeDate} ({selectedDateRecord?.status})
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-900">
+                      {selectedDateRecord?.markedBy === 'admin'
+                        ? 'Finalized or corrected by Admin. Staff cannot modify or resubmit this date.'
+                        : 'You have already submitted attendance for this date. Only Admin can edit or correct locked entries.'}
+                    </p>
+                  </div>
+                </div>
               ) : (
                 <div className="grid grid-cols-3 gap-2.5">
                   <button
                     type="button"
                     disabled={submittingDate === activeDate}
                     onClick={() => void handleMarkDateStatus(activeDate, 'Present')}
-                    className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs sm:text-sm font-bold transition-all disabled:opacity-60 whitespace-nowrap ${
-                      selectedDateRecord?.status === 'Present'
-                        ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm'
-                        : 'border-emerald-500 bg-emerald-50 text-emerald-900 hover:bg-emerald-600 hover:text-white'
-                    }`}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-emerald-500 bg-emerald-50 px-3 py-2 text-xs sm:text-sm font-bold text-emerald-900 transition-all hover:bg-emerald-600 hover:text-white disabled:opacity-60 whitespace-nowrap"
                   >
                     <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Present</span>
@@ -1197,11 +1171,7 @@ export function StaffAttendancePayslipSection() {
                     type="button"
                     disabled={submittingDate === activeDate}
                     onClick={() => void handleMarkDateStatus(activeDate, 'Absent')}
-                    className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs sm:text-sm font-bold transition-all disabled:opacity-60 whitespace-nowrap ${
-                      selectedDateRecord?.status === 'Absent'
-                        ? 'border-rose-700 bg-rose-600 text-white shadow-sm'
-                        : 'border-rose-500 bg-rose-50 text-rose-900 hover:bg-rose-600 hover:text-white'
-                    }`}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-rose-500 bg-rose-50 px-3 py-2 text-xs sm:text-sm font-bold text-rose-900 transition-all hover:bg-rose-600 hover:text-white disabled:opacity-60 whitespace-nowrap"
                   >
                     <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Absent</span>
@@ -1211,31 +1181,11 @@ export function StaffAttendancePayslipSection() {
                     type="button"
                     disabled={submittingDate === activeDate}
                     onClick={() => void handleMarkDateStatus(activeDate, 'Half Day')}
-                    className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs sm:text-sm font-bold transition-all disabled:opacity-60 whitespace-nowrap ${
-                      selectedDateRecord?.status === 'Half Day'
-                        ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
-                        : 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-500 hover:text-white'
-                    }`}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-amber-400 bg-amber-50 px-3 py-2 text-xs sm:text-sm font-bold text-amber-900 transition-all hover:bg-amber-500 hover:text-white disabled:opacity-60 whitespace-nowrap"
                   >
                     <span>Half Day</span>
                   </button>
                 </div>
-              )}
-
-              {canCheckOutToday && (
-                <button
-                  type="button"
-                  disabled={submittingDate === todayIst}
-                  onClick={() => void handleCheckOut()}
-                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {selectedDateRecord.checkOutTime
-                      ? `Update Check-Out (${selectedDateRecord.checkOutTime})`
-                      : 'Mark End-of-Shift Check-Out'}
-                  </span>
-                </button>
               )}
             </div>
             </div>
@@ -1438,7 +1388,7 @@ export function StaffAttendancePayslipSection() {
               const isFuture = day.dateStr > todayIst;
               const isToday = day.dateStr === todayIst;
               const isSelected = day.dateStr === activeDate;
-              const isAdminLocked = rec?.markedBy === 'admin';
+              const isDayLocked = Boolean(rec);
               const isBusy = submittingDate === day.dateStr;
 
               const boxStyle = rec
@@ -1454,25 +1404,28 @@ export function StaffAttendancePayslipSection() {
                     isSelected ? 'ring-2 ring-blue-600 ring-offset-1' : ''
                   }`}
                 >
-                  {/* Clickable Top Day Header (cycles Present <-> Absent) */}
                   <button
                     type="button"
-                    disabled={isFuture || isAdminLocked || isBusy}
-                    onClick={() => handleCycleDayBox(day.dateStr, rec)}
+                    disabled={isFuture || isBusy}
+                    onClick={() =>
+                      isDayLocked
+                        ? setSelectedDate(day.dateStr)
+                        : handleCycleDayBox(day.dateStr, rec)
+                    }
                     title={
                       isFuture
                         ? 'Future date'
-                        : isAdminLocked
-                          ? 'Locked by Admin'
-                          : `Click to toggle Present / Absent for ${day.dateStr}`
+                        : isDayLocked
+                          ? `Locked (${rec?.status}) — Contact Admin for changes`
+                          : `Click to mark Present for ${day.dateStr}`
                     }
                     className="flex w-full items-center justify-between gap-1 text-left disabled:cursor-default"
                   >
                     <span className="font-mono text-xs font-bold tabular-nums">
                       {day.dayNum} {day.monthShort} · {day.weekdayLabel}
                     </span>
-                    {isAdminLocked ? (
-                      <Lock className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+                    {isDayLocked ? (
+                      <Lock className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
                     ) : isToday ? (
                       <span className="text-[10px] font-bold text-blue-700">Today</span>
                     ) : null}
@@ -1502,19 +1455,15 @@ export function StaffAttendancePayslipSection() {
                     )}
                   </div>
 
-                  {/* Direct Clickable P / A / H Boxes inside each Day Box */}
-                  {!isFuture && !isAdminLocked && (
+                  {/* Direct Clickable P / A / H Boxes ONLY when date is not yet submitted */}
+                  {!isFuture && !isDayLocked ? (
                     <div className="grid grid-cols-3 gap-1">
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleMarkDateStatus(day.dateStr, 'Present')}
                         aria-label={`Mark ${day.dateStr} Present`}
-                        className={`min-h-[30px] rounded-md border text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                          rec?.status === 'Present'
-                            ? 'border-emerald-700 bg-emerald-600 text-white'
-                            : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-600 hover:text-white'
-                        }`}
+                        className="min-h-[30px] rounded-md border border-emerald-300 bg-white text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-600 hover:text-white disabled:opacity-50"
                       >
                         P
                       </button>
@@ -1523,11 +1472,7 @@ export function StaffAttendancePayslipSection() {
                         disabled={isBusy}
                         onClick={() => void handleMarkDateStatus(day.dateStr, 'Absent')}
                         aria-label={`Mark ${day.dateStr} Absent`}
-                        className={`min-h-[30px] rounded-md border text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                          rec?.status === 'Absent'
-                            ? 'border-rose-700 bg-rose-600 text-white'
-                            : 'border-rose-300 bg-white text-rose-800 hover:bg-rose-600 hover:text-white'
-                        }`}
+                        className="min-h-[30px] rounded-md border border-rose-300 bg-white text-[11px] font-bold text-rose-800 transition-colors hover:bg-rose-600 hover:text-white disabled:opacity-50"
                       >
                         A
                       </button>
@@ -1536,16 +1481,20 @@ export function StaffAttendancePayslipSection() {
                         disabled={isBusy}
                         onClick={() => void handleMarkDateStatus(day.dateStr, 'Half Day')}
                         aria-label={`Mark ${day.dateStr} Half Day`}
-                        className={`min-h-[30px] rounded-md border text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                          rec?.status === 'Half Day'
-                            ? 'border-amber-600 bg-amber-500 text-white'
-                            : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-500 hover:text-white'
-                        }`}
+                        className="min-h-[30px] rounded-md border border-amber-300 bg-white text-[11px] font-bold text-amber-800 transition-colors hover:bg-amber-500 hover:text-white disabled:opacity-50"
                       >
                         H
                       </button>
                     </div>
-                  )}
+                  ) : isDayLocked ? (
+                    <div className="flex items-center justify-between gap-1 border-t border-current/15 pt-1.5 text-[10px] font-bold opacity-80">
+                      <span className="inline-flex items-center gap-1">
+                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        <span>Locked</span>
+                      </span>
+                      <span>{rec?.markedBy === 'admin' ? 'Admin' : 'Submitted'}</span>
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
