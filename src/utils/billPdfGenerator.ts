@@ -157,7 +157,30 @@ export interface BillPrintPayload {
   upiId: string;
   qrImageSrc: string;
   stampImageSrc: string;
+  logoImageSrc?: string;
   showQr: boolean;
+  paidAmount?: number;
+  paymentVerified?: boolean;
+  paymentTransactionId?: string;
+  paymentUtr?: string;
+  paymentDate?: string;
+}
+
+const DEFAULT_STUDIO_LOGO_SRC = '/assets/am-logo-transparent.png';
+
+function normalizePdfPaymentStatus(raw?: string): 'PENDING' | 'PAID' | 'PARTIALLY PAID' | 'CANCELLED' {
+  const upper = (raw ?? '').trim().toUpperCase();
+  if (upper === 'PAID') return 'PAID';
+  if (upper === 'PARTIALLY PAID' || upper === 'PARTIAL') return 'PARTIALLY PAID';
+  if (upper === 'CANCELLED' || upper === 'CANCELED') return 'CANCELLED';
+  return 'PENDING';
+}
+
+function getPdfStatusRgb(status: 'PENDING' | 'PAID' | 'PARTIALLY PAID' | 'CANCELLED'): [number, number, number] {
+  if (status === 'PAID') return [4, 120, 87];
+  if (status === 'PARTIALLY PAID') return [29, 78, 216];
+  if (status === 'CANCELLED') return [190, 18, 60];
+  return [180, 83, 9];
 }
 
 export function getPaperSizeSpec(sizeId: BillPaperSizeId): BillPaperSizeSpec {
@@ -271,7 +294,10 @@ function formatPdfRs(amount: number): string {
   }).format(safe)}`;
 }
 
-async function loadImageAsPngDataUrl(src: string): Promise<string | null> {
+async function loadImageAsPngDataUrl(
+  src: string,
+  preserveAlpha = false
+): Promise<string | null> {
   if (!src) return null;
   if (src.startsWith('data:image/png')) return src;
 
@@ -290,8 +316,12 @@ async function loadImageAsPngDataUrl(src: string): Promise<string | null> {
           resolve(src.startsWith('data:image/') ? src : null);
           return;
         }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
+        if (!preserveAlpha) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+        } else {
+          ctx.clearRect(0, 0, w, h);
+        }
         ctx.drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL('image/png'));
       } catch {
@@ -307,12 +337,15 @@ async function generateThermalPdf(
   payload: BillPrintPayload,
   spec: BillPaperSizeSpec,
   qrDataUrl: string | null,
-  stampDataUrl: string | null
+  stampDataUrl: string | null,
+  logoDataUrl: string | null
 ): Promise<Blob> {
   const pageWidth = spec.widthMm;
   const margin = spec.marginMm;
   const contentWidth = pageWidth - margin * 2;
   const isMini58 = spec.id === 'thermal-58';
+  const normalizedStatus = normalizePdfPaymentStatus(payload.paymentStatus);
+  const isVerifiedPaid = normalizedStatus === 'PAID' && Boolean(payload.paymentVerified);
 
   const baseFont = isMini58 ? 7.2 : 8.4;
   const smallFont = isMini58 ? 6.4 : 7.4;
@@ -338,24 +371,28 @@ async function generateThermalPdf(
     0
   );
 
-  const qrBlockH = payload.showQr && qrDataUrl ? (isMini58 ? 25 : 29) : 0;
+  const logoBlockH = logoDataUrl ? (isMini58 ? 16 : 20) : 0;
+  const verifiedBannerH = isVerifiedPaid ? (isMini58 ? 15 : 17) : 0;
+  const qrBlockH = payload.showQr && qrDataUrl && !isVerifiedPaid ? (isMini58 ? 25 : 29) : 0;
   const stampBlockH = stampDataUrl ? (isMini58 ? 38 : 48) : 14;
   const notesLines = payload.notes.trim()
     ? (measureDoc.splitTextToSize(`Ref: ${payload.notes.trim()}`, contentWidth) as string[]).length
     : 0;
 
   const calculatedHeight = Math.max(
-    115,
+    125,
     margin * 2 +
+      logoBlockH +
       26 + // shop header
-      24 + // invoice & customer meta
+      28 + // invoice & customer meta
       10 + // table header
       Math.max(12, itemsTotalHeight) +
-      24 + // totals box
+      26 + // totals box
+      verifiedBannerH +
       notesLines * lineH +
       qrBlockH +
       stampBlockH +
-      18 // footer
+      20 // footer
   );
 
   const doc = new jsPDF({
@@ -370,7 +407,16 @@ async function generateThermalPdf(
   // Top dark accent bar
   doc.setFillColor(29, 78, 216);
   doc.rect(margin, y, contentWidth, 1.5, 'F');
-  y += 4.5;
+  y += 3.5;
+
+  // Prominent transparent AM Logo centered
+  if (logoDataUrl) {
+    const logoSize = isMini58 ? 13 : 16.5;
+    doc.addImage(logoDataUrl, 'PNG', (pageWidth - logoSize) / 2, y, logoSize, logoSize);
+    y += logoSize + 2.5;
+  } else {
+    y += 1;
+  }
 
   // Shop header (Centered)
   doc.setFont('helvetica', 'bold');
@@ -404,11 +450,12 @@ async function generateThermalPdf(
 
   // Meta rows
   const metaRows: [string, string][] = [
-    ['Bill No', payload.billNumber.trim() || 'AM-BILL'],
+    ['Bill No', payload.billNumber.trim() || 'AM-2901'],
     ['Date', payload.billDateTime],
     ['Customer', payload.customerName.trim() || 'Walk-in Customer'],
     ...(payload.customerPhone ? [['Mobile', payload.customerPhone] as [string, string]] : []),
-    ['Payment', `${payload.paymentMode.split(' ')[0]} · ${payload.paymentStatus}`],
+    ['Mode', payload.paymentMode.split(' ')[0]],
+    ['Status', normalizedStatus],
   ];
 
   doc.setFontSize(smallFont);
@@ -417,7 +464,12 @@ async function generateThermalPdf(
     doc.setTextColor(100, 116, 139);
     doc.text(`${label}:`, margin, y);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
+    if (label === 'Status') {
+      const [r, g, b] = getPdfStatusRgb(normalizedStatus);
+      doc.setTextColor(r, g, b);
+    } else {
+      doc.setTextColor(15, 23, 42);
+    }
     const trimmedVal = val.length > (isMini58 ? 22 : 28) ? `${val.slice(0, isMini58 ? 20 : 26)}..` : val;
     doc.text(trimmedVal, pageWidth - margin, y, { align: 'right' });
     y += lineH;
@@ -500,6 +552,32 @@ async function generateThermalPdf(
   );
   y += 9;
 
+  if (isVerifiedPaid) {
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(16, 185, 129);
+    doc.setLineDashPattern([], 0);
+    doc.roundedRect(margin, y - 2, contentWidth, isMini58 ? 12.5 : 14, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFont + 0.4);
+    doc.setTextColor(4, 120, 87);
+    doc.text('PAYMENT SUCCESSFUL', pageWidth / 2, y + 2, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(smallFont - 0.6);
+    doc.setTextColor(6, 95, 70);
+    const refText = payload.paymentUtr
+      ? `UTR: ${payload.paymentUtr}`
+      : payload.paymentTransactionId
+        ? `Txn: ${payload.paymentTransactionId}`
+        : 'Verified Payment';
+    doc.text(refText.slice(0, isMini58 ? 28 : 38), pageWidth / 2, y + 5.8, { align: 'center' });
+    if (payload.paymentDate) {
+      doc.text(payload.paymentDate.slice(0, isMini58 ? 28 : 38), pageWidth / 2, y + 9.2, {
+        align: 'center',
+      });
+    }
+    y += isMini58 ? 13.5 : 15;
+  }
+
   if (payload.notes.trim()) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(smallFont);
@@ -513,7 +591,7 @@ async function generateThermalPdf(
   doc.line(margin, y, pageWidth - margin, y);
   y += 4;
 
-  if (payload.showQr && qrDataUrl) {
+  if (payload.showQr && qrDataUrl && !isVerifiedPaid) {
     const qrSize = isMini58 ? 20 : 23;
     doc.addImage(qrDataUrl, 'PNG', (pageWidth - qrSize) / 2, y, qrSize, qrSize);
     y += qrSize + 3;
@@ -544,7 +622,7 @@ async function generateThermalPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(smallFont);
   doc.setTextColor(15, 23, 42);
-  doc.text('Thank you! Visit Again', pageWidth / 2, y, { align: 'center' });
+  doc.text('Thank you for choosing AM', pageWidth / 2, y, { align: 'center' });
   y += lineH;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallFont - 0.6);
@@ -559,12 +637,15 @@ async function generateSheetPdf(
   sizeId: BillPaperSizeId,
   orientation: BillPrintOrientation,
   qrDataUrl: string | null,
-  stampDataUrl: string | null
+  stampDataUrl: string | null,
+  logoDataUrl: string | null
 ): Promise<Blob> {
   const { spec, widthMm, heightMm, effectiveOrientation } = getEffectivePageDimensions(
     sizeId,
     orientation
   );
+  const normalizedStatus = normalizePdfPaymentStatus(payload.paymentStatus);
+  const isVerifiedPaid = normalizedStatus === 'PAID' && Boolean(payload.paymentVerified);
 
   const doc = new jsPDF({
     orientation: effectiveOrientation,
@@ -594,60 +675,58 @@ async function generateSheetPdf(
   doc.rect(margin + contentWidth * 0.55, y, contentWidth * 0.25, 2.2 * scale, 'F');
   doc.setFillColor(245, 158, 11);
   doc.rect(margin + contentWidth * 0.8, y, contentWidth * 0.2, 2.2 * scale, 'F');
-  y += 6 * scale;
+  y += 5.5 * scale;
 
-  // Letterhead
-  const badgeSize = 11 * scale;
-  doc.setFillColor(29, 78, 216);
-  doc.roundedRect(margin, y, badgeSize, badgeSize, 2 * scale, 2 * scale, 'F');
+  // Letterhead with High-Res Transparent AM Logo (no dark background)
+  const logoSize = 16.5 * scale;
+  if (logoDataUrl) {
+    doc.addImage(logoDataUrl, 'PNG', margin, y - 0.8 * scale, logoSize, logoSize);
+  }
+
+  const headerTextX = margin + (logoDataUrl ? logoSize + 3.5 * scale : 0);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5 * scale);
-  doc.setTextColor(255, 255, 255);
-  doc.text('AM', margin + badgeSize / 2, y + badgeSize * 0.66, { align: 'center' });
-
-  const headerTextX = margin + badgeSize + 3.5 * scale;
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(h1Size);
-  doc.text(BUSINESS_INFO.name, headerTextX, y + 4.2 * scale);
+  doc.text(BUSINESS_INFO.name, headerTextX, y + 4.8 * scale);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
   doc.setTextColor(71, 85, 105);
-  doc.text(BUSINESS_INFO.location, headerTextX, y + 8.4 * scale);
+  doc.text(BUSINESS_INFO.location, headerTextX, y + 9.2 * scale);
   doc.text(
     `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}  ·  ${BUSINESS_INFO.instagramHandle}`,
     headerTextX,
-    y + 12.1 * scale
+    y + 13.0 * scale
   );
 
   // Invoice Right Block
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(smallSize);
   doc.setTextColor(29, 78, 216);
-  doc.text('SERVICE INVOICE', widthMm - margin, y + 3.2 * scale, { align: 'right' });
+  doc.text('SERVICE INVOICE', widthMm - margin, y + 3.4 * scale, { align: 'right' });
 
   doc.setFontSize(h2Size);
   doc.setTextColor(15, 23, 42);
-  doc.text(payload.billNumber.trim() || 'AM-BILL', widthMm - margin, y + 7.8 * scale, {
+  doc.text(payload.billNumber.trim() || 'AM-2901', widthMm - margin, y + 8.0 * scale, {
     align: 'right',
   });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
   doc.setTextColor(71, 85, 105);
-  doc.text(payload.billDateTime, widthMm - margin, y + 11.6 * scale, { align: 'right' });
+  doc.text(payload.billDateTime, widthMm - margin, y + 11.8 * scale, { align: 'right' });
 
-  const isPaid = payload.paymentStatus === 'Paid';
+  const [statusR, statusG, statusB] = getPdfStatusRgb(normalizedStatus);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(isPaid ? 4 : 180, isPaid ? 120 : 83, isPaid ? 87 : 9);
-  doc.text(payload.paymentStatus.toUpperCase(), widthMm - margin, y + 15.3 * scale, {
+  doc.setTextColor(statusR, statusG, statusB);
+  doc.text(normalizedStatus, widthMm - margin, y + 15.6 * scale, {
     align: 'right',
   });
 
-  y += 18 * scale;
+  y += 18.5 * scale;
   doc.setDrawColor(226, 232, 240);
   doc.line(margin, y, widthMm - margin, y);
-  y += 4.5 * scale;
+  y += 4.2 * scale;
 
   // Customer & Payment Info Card
   const metaBoxH = 19 * scale;
@@ -692,16 +771,64 @@ async function generateSheetPdf(
   doc.setFontSize(smallSize);
   doc.setTextColor(71, 85, 105);
   const totalQty = payload.items.reduce((sum, item) => sum + item.qty, 0);
-  doc.text(
-    payload.showQr
-      ? `UPI: ${payload.upiId} · ${payload.items.length} items (${totalQty} qty)`
-      : `Items: ${payload.items.length} · Total Qty: ${totalQty}`,
-    widthMm - margin - 3.5 * scale,
-    y + 14.1 * scale,
-    { align: 'right' }
-  );
+  const rightMetaSubtext =
+    normalizedStatus === 'PARTIALLY PAID' && (payload.paidAmount ?? 0) > 0
+      ? `Paid: ${formatPdfRs(payload.paidAmount ?? 0)} · Bal: ${formatPdfRs(
+          Math.max(0, payload.netPayable - (payload.paidAmount ?? 0))
+        )}`
+      : payload.showQr
+        ? `UPI: ${payload.upiId} · ${payload.items.length} items (${totalQty} qty)`
+        : `Items: ${payload.items.length} · Total Qty: ${totalQty}`;
+  doc.text(rightMetaSubtext, widthMm - margin - 3.5 * scale, y + 14.1 * scale, {
+    align: 'right',
+  });
 
-  y += metaBoxH + 5 * scale;
+  y += metaBoxH + 3.5 * scale;
+
+  // Prominent Green Verified Payment Banner when payment is confirmed
+  if (isVerifiedPaid) {
+    const bannerH = 11.5 * scale;
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(16, 185, 129);
+    doc.roundedRect(margin, y, contentWidth, bannerH, 1.8 * scale, 1.8 * scale, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(bodySize);
+    doc.setTextColor(4, 120, 87);
+    doc.text('PAYMENT SUCCESSFUL — VERIFIED', margin + 3.5 * scale, y + 4.8 * scale);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(smallSize * 0.92);
+    doc.setTextColor(6, 95, 70);
+    const refDetails = [
+      payload.paymentUtr ? `UTR / Ref: ${payload.paymentUtr}` : '',
+      payload.paymentTransactionId ? `Txn ID: ${payload.paymentTransactionId}` : '',
+      payload.paymentDate ? `Date: ${payload.paymentDate}` : '',
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
+    doc.text(
+      refDetails || 'Payment verified and recorded permanently.',
+      margin + 3.5 * scale,
+      y + 9.0 * scale
+    );
+
+    if ((payload.paidAmount ?? payload.netPayable) > 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(bodySize);
+      doc.setTextColor(4, 120, 87);
+      doc.text(
+        formatPdfRs(payload.paidAmount ?? payload.netPayable),
+        widthMm - margin - 3.5 * scale,
+        y + 6.9 * scale,
+        { align: 'right' }
+      );
+    }
+
+    y += bannerH + 3.5 * scale;
+  } else {
+    y += 1.5 * scale;
+  }
 
   // Table Columns
   const colIdxW = 10 * scale;
@@ -911,7 +1038,7 @@ async function generateSheetPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(bodySize);
   doc.setTextColor(15, 23, 42);
-  doc.text('Thank you for choosing AM Designs!', footerLeftX, y + 6 * scale);
+  doc.text('Thank you for choosing AM', footerLeftX, y + 6 * scale);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
@@ -981,15 +1108,16 @@ export async function generateBillPdfBlob(
   orientation: BillPrintOrientation
 ): Promise<Blob> {
   const spec = getPaperSizeSpec(sizeId);
-  const [qrDataUrl, stampDataUrl] = await Promise.all([
-    payload.showQr ? loadImageAsPngDataUrl(payload.qrImageSrc) : Promise.resolve(null),
-    loadImageAsPngDataUrl(payload.stampImageSrc),
+  const [qrDataUrl, stampDataUrl, logoDataUrl] = await Promise.all([
+    payload.showQr ? loadImageAsPngDataUrl(payload.qrImageSrc, false) : Promise.resolve(null),
+    loadImageAsPngDataUrl(payload.stampImageSrc, false),
+    loadImageAsPngDataUrl(payload.logoImageSrc || DEFAULT_STUDIO_LOGO_SRC, true),
   ]);
 
   if (spec.category === 'thermal') {
-    return generateThermalPdf(payload, spec, qrDataUrl, stampDataUrl);
+    return generateThermalPdf(payload, spec, qrDataUrl, stampDataUrl, logoDataUrl);
   }
-  return generateSheetPdf(payload, sizeId, orientation, qrDataUrl, stampDataUrl);
+  return generateSheetPdf(payload, sizeId, orientation, qrDataUrl, stampDataUrl, logoDataUrl);
 }
 
 export async function downloadBillPdf(
@@ -1032,7 +1160,17 @@ export function buildPrintableBillHtmlDocument(
   const cleanCustomer = escapeHtml(payload.customerName.trim() || 'Walk-in Customer');
   const cleanPhone = escapeHtml(payload.customerPhone || 'Not provided');
   const cleanPayMode = escapeHtml(payload.paymentMode);
-  const cleanPayStatus = escapeHtml(payload.paymentStatus);
+  const normalizedStatus = normalizePdfPaymentStatus(payload.paymentStatus);
+  const isVerifiedPaid = normalizedStatus === 'PAID' && Boolean(payload.paymentVerified);
+  const cleanPayStatus = escapeHtml(normalizedStatus);
+  const statusBadgeColor =
+    normalizedStatus === 'PAID'
+      ? 'background:#ecfdf5;color:#047857;border:1px solid #6ee7b7;'
+      : normalizedStatus === 'PARTIALLY PAID'
+        ? 'background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd;'
+        : normalizedStatus === 'CANCELLED'
+          ? 'background:#fff1f2;color:#be123c;border:1px solid #fda4af;'
+          : 'background:#fffbeb;color:#b45309;border:1px solid #fcd34d;';
   const cleanNotes = escapeHtml(payload.notes.trim());
   const cleanBizName = escapeHtml(BUSINESS_INFO.name);
   const cleanBizLoc = escapeHtml(BUSINESS_INFO.location);
@@ -1042,6 +1180,10 @@ export function buildPrintableBillHtmlDocument(
   const cleanInsta = escapeHtml(BUSINESS_INFO.instagramHandle);
   const qrUrl = escapeHtml(toSafeAssetUrl(payload.qrImageSrc));
   const stampUrl = escapeHtml(toSafeAssetUrl(payload.stampImageSrc));
+  const logoUrl = escapeHtml(toSafeAssetUrl(payload.logoImageSrc || DEFAULT_STUDIO_LOGO_SRC));
+  const cleanUtr = escapeHtml(payload.paymentUtr ?? '');
+  const cleanTxnId = escapeHtml(payload.paymentTransactionId ?? '');
+  const cleanPayDate = escapeHtml(payload.paymentDate ?? '');
 
   const rowsHtml = payload.items
     .map((row, idx) => {
@@ -1121,18 +1263,29 @@ export function buildPrintableBillHtmlDocument(
     <div class="bar"></div>
     <div class="pad">
       <div class="header">
-        <div>
-          <h1>${cleanBizName}</h1>
-          <p class="muted">${cleanBizLoc}</p>
-          <p class="muted">Ph: ${cleanPhones} &middot; ${cleanInsta}</p>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <img src="${logoUrl}" alt="AM Logo" style="width:${isThermal ? '44px' : spec.id === 'a6' ? '50px' : '64px'};height:${isThermal ? '44px' : spec.id === 'a6' ? '50px' : '64px'};object-fit:contain;background:transparent;display:block;flex-shrink:0;" />
+          <div>
+            <h1>${cleanBizName}</h1>
+            <p class="muted">${cleanBizLoc}</p>
+            <p class="muted">Ph: ${cleanPhones} &middot; ${cleanInsta}</p>
+          </div>
         </div>
         <div style="text-align:right">
           <div style="font-size:11px;font-weight:700;color:#1d4ed8;text-transform:uppercase">Service Invoice</div>
           <div style="font-family:monospace;font-weight:700;font-size:14px;margin-top:2px">${cleanBillNo}</div>
           <div class="muted">${cleanDate}</div>
-          <div style="margin-top:4px;font-size:11px;font-weight:700">${cleanPayStatus}</div>
+          <div style="display:inline-block;margin-top:5px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;${statusBadgeColor}">${cleanPayStatus}</div>
         </div>
       </div>
+
+      ${isVerifiedPaid ? `<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#ecfdf5;border:1.5px solid #10b981;color:#065f46;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:12px;font-weight:800;color:#047857;letter-spacing:0.03em;">&#10004; PAYMENT SUCCESSFUL — VERIFIED</div>
+          <div style="font-size:11px;margin-top:2px;">${[cleanUtr ? `UTR: ${cleanUtr}` : '', cleanTxnId ? `Txn ID: ${cleanTxnId}` : '', cleanPayDate ? `Date: ${cleanPayDate}` : ''].filter(Boolean).join(' &middot; ') || 'Payment verified and permanently recorded.'}</div>
+        </div>
+        <div style="font-size:14px;font-weight:800;color:#047857;">&#8377;${(payload.paidAmount ?? payload.netPayable).toFixed(2)}</div>
+      </div>` : ''}
 
       <div class="meta">
         <div>
@@ -1175,7 +1328,7 @@ export function buildPrintableBillHtmlDocument(
         <div style="display:flex;align-items:flex-end;gap:12px">
           ${payload.showQr ? `<img class="qr" src="${qrUrl}" alt="UPI QR" />` : ''}
           <div>
-            <strong>Thank you for choosing AM Designs!</strong>
+            <strong>Thank you for choosing AM</strong>
             <div class="muted">Punalvasal, Thanjavur &middot; ${cleanInsta}</div>
           </div>
         </div>

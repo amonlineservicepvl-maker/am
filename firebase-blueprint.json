@@ -1586,6 +1586,48 @@
         "createdAtMillis",
         "createdAtTs"
       ]
+    },
+    "BillSequenceCounter": {
+      "title": "BillSequenceCounter",
+      "description": "Atomic monotonically increasing sequential bill number counter (AM-2901, AM-2902...) preventing duplicates and reuse.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prefix": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "nextNumber": { "type": "integer" },
+        "lastIssuedBillNo": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAtTs": { "type": "string", "format": "date-time" },
+        "updatedAtTs": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "prefix", "nextNumber", "lastIssuedBillNo", "updatedAt", "updatedBy", "createdAtTs", "updatedAtTs"]
+    },
+    "BillPaymentRecord": {
+      "title": "BillPaymentRecord",
+      "description": "Immutable verified payment transaction record storing transaction ID, UTR/reference, payment date, amount, and verification source.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billNo": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "amount": { "type": "number" },
+        "paymentMode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PARTIALLY PAID"] },
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "utr": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paymentDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "verificationSource": { "type": "string", "enum": ["razorpay_webhook", "razorpay_api", "admin_manual"] },
+        "verifiedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 20 },
+        "createdAtMillis": { "type": "integer" },
+        "createdAtTs": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "billNo", "amount", "paymentMode", "paymentStatus",
+        "transactionId", "utr", "paymentDate", "verificationSource",
+        "verifiedBy", "customerName", "customerPhone", "createdAtMillis", "createdAtTs"
+      ]
     }
   },
   "firestore": {
@@ -1672,6 +1714,14 @@
     "/data_backups/{backupId}": {
       "schema": { "$ref": "#/entities/DataBackupRecord" },
       "description": "Immutable append-only verification ledger of daily and manual full Firestore backup snapshots."
+    },
+    "/bill_sequences/{seqId}": {
+      "schema": { "$ref": "#/entities/BillSequenceCounter" },
+      "description": "Shop-only atomic sequential invoice counter (AM-2901, AM-2902...) enforcing strict monotonic increments and preventing reuse."
+    },
+    "/bill_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/BillPaymentRecord" },
+      "description": "Immutable append-only verified bill payment transaction ledger storing transaction ID, UTR/reference, date, and amount."
     }
   }
 }

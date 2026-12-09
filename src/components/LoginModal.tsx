@@ -693,26 +693,53 @@ export function LoginModal() {
           aria-hidden="true"
           className="animate-gradient-flow h-1.5 w-full bg-gradient-to-r from-violet-600 via-blue-600 via-cyan-500 via-pink-500 to-orange-500"
         />
-        {/* Header */}
-        <div className="relative flex flex-col items-center border-b border-indigo-900/20 bg-gradient-to-r from-slate-950 via-indigo-950 to-violet-950 px-5 pt-6 pb-5 text-center text-white">
+        {/* Dynamic Colorful Header */}
+        <div
+          className={`relative flex flex-col items-center overflow-hidden px-5 pt-6 pb-5 text-center text-white transition-all duration-300 ${
+            loginModalTab === 'shop'
+              ? 'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500'
+              : loginModalTab === 'staff'
+                ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600'
+                : loginModalTab === 'signup'
+                  ? 'bg-gradient-to-r from-sky-600 via-cyan-600 to-teal-600'
+                  : 'bg-gradient-to-r from-indigo-600 via-blue-600 to-violet-600'
+          }`}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-10 -left-10 h-32 w-32 rounded-full bg-white/15 blur-2xl"
+          />
           <button
             type="button"
             onClick={closeLoginModal}
             aria-label="Close login dialog"
-            className="absolute top-3.5 right-3.5 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-indigo-100 transition-colors hover:bg-white/20 hover:text-white"
+            className="absolute top-3.5 right-3.5 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/25 bg-white/15 text-white transition-colors hover:bg-white/25"
           >
             <X className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
-          <img
-            src="/assets/aistudio/icon-512_df41b7dd.png"
-            alt="AM Designs & Online Service Centre Logo"
-            className="h-24 w-24 rounded-full bg-[#060c1b] object-contain p-1 shadow-lg shadow-indigo-500/35 ring-2 ring-white/30"
-          />
-          <h2 id="login-modal-title" className="font-display mt-3 text-base font-bold">
-            Switch AM Designs Portal
+          <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl bg-white/95 p-2 shadow-lg ring-2 ring-white/80">
+            <img
+              src="/assets/am-logo-transparent.png"
+              alt="AM Designs & Online Service Centre Logo"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain"
+            />
+          </div>
+          <h2 id="login-modal-title" className="font-display mt-3 text-lg font-extrabold">
+            {loginModalTab === 'shop'
+              ? 'Admin Portal Login'
+              : loginModalTab === 'staff'
+                ? 'Staff Portal Login'
+                : loginModalTab === 'signup'
+                  ? 'Create Customer Account'
+                  : 'Customer Portal Login'}
           </h2>
-          <p className="mt-0.5 text-xs text-indigo-200">
-            Login, Sign Up, Staff Portal, or Admin Portal
+          <p className="mt-0.5 text-xs font-medium text-white/90">
+            {loginModalTab === 'shop'
+              ? 'Shop Owner · Billing, Settlement, Staff & Firebase Cloud Sync'
+              : loginModalTab === 'staff'
+                ? 'Counter Staff · Monthly Attendance Calendar & Pay Slips'
+                : 'AM Designs & Online Service Centre · Punalvasal'}
           </p>
         </div>
 
@@ -721,7 +748,7 @@ export function LoginModal() {
           <div
             role="tablist"
             aria-label="Login account type"
-            className="grid grid-cols-4 gap-1 rounded-2xl border border-indigo-200/70 bg-slate-100/80 p-1"
+            className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1.5"
           >
             <button
               type="button"
@@ -744,7 +771,7 @@ export function LoginModal() {
                 <motion.span
                   layoutId="modal-active-tab"
                   transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-violet-600 via-blue-600 to-indigo-600 shadow-xs"
+                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-violet-600 shadow-md shadow-indigo-500/25"
                 />
               )}
               <LogIn className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
@@ -774,7 +801,7 @@ export function LoginModal() {
                 <motion.span
                   layoutId="modal-active-tab"
                   transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 shadow-xs"
+                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-sky-600 via-cyan-600 to-teal-600 shadow-md shadow-cyan-500/25"
                 />
               )}
               <UserPlus className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
@@ -805,7 +832,7 @@ export function LoginModal() {
                 <motion.span
                   layoutId="modal-active-tab"
                   transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 shadow-xs"
+                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 shadow-md shadow-emerald-500/25"
                 />
               )}
               <Briefcase className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
@@ -836,7 +863,7 @@ export function LoginModal() {
                 <motion.span
                   layoutId="modal-active-tab"
                   transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-pink-600 via-rose-600 to-orange-500 shadow-xs"
+                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 shadow-md shadow-rose-500/25"
                 />
               )}
               <Lock className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />

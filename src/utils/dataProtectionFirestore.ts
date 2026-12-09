@@ -79,6 +79,8 @@ export interface ProtectedCollectionMeta {
 
 export const PROTECTED_COLLECTIONS: ProtectedCollectionMeta[] = [
   { name: 'bills', label: 'Bills & Estimates', archiveable: true, category: 'billing' },
+  { name: 'bill_sequences', label: 'Bill Sequence Counter', archiveable: false, category: 'billing' },
+  { name: 'bill_payments', label: 'Verified Bill Payments', archiveable: false, category: 'billing' },
   { name: 'customer_credits', label: 'Customer Ledgers', archiveable: true, category: 'customers' },
   { name: 'settlement_bank_accounts', label: 'Bank Accounts', archiveable: true, category: 'settlement' },
   { name: 'settlement_wallets', label: 'Service Wallets', archiveable: true, category: 'settlement' },

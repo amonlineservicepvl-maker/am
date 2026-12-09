@@ -49,6 +49,7 @@ const STAFF_STORE_PATH = path.join(DATA_DIR, 'staff-accounts.json');
 const CUSTOMER_STORE_PATH = path.join(DATA_DIR, 'customer-accounts.json');
 const PASSWORD_RESET_STORE_PATH = path.join(DATA_DIR, 'password-resets.json');
 const WORKSPACE_STORE_PATH = path.join(DATA_DIR, 'shop-workspace.json');
+const UPI_PAYMENTS_STORE_PATH = path.join(DATA_DIR, 'upi-payments.json');
 const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session-secret');
 
 function resolveSessionSigningSecret(): string {
@@ -755,6 +756,207 @@ function writeWorkspace(store: WorkspaceStore): void {
   writeJsonFileWithBackup(WORKSPACE_STORE_PATH, store);
 }
 
+type ServerPaymentStatus = 'PENDING' | 'PAID' | 'PARTIALLY PAID' | 'CANCELLED';
+type ServerVerificationSource = 'razorpay_webhook' | 'razorpay_api' | 'admin_manual';
+
+interface StoredUpiQrSession {
+  billNo: string;
+  qrId: string;
+  imageUrl: string;
+  amount: number;
+  provider: 'razorpay';
+  createdAt: string;
+  customerName: string;
+  customerPhone: string;
+}
+
+interface StoredVerifiedUpiPayment {
+  billNo: string;
+  paymentStatus: ServerPaymentStatus;
+  paidAmount: number;
+  billTotal: number;
+  transactionId: string;
+  utr: string;
+  paymentDate: string;
+  verifiedAt: string;
+  verificationSource: ServerVerificationSource;
+  provider: 'razorpay' | 'manual';
+  gatewayOrderId?: string;
+  verifiedBy?: string;
+}
+
+interface UpiPaymentsStore {
+  qrSessions: Record<string, StoredUpiQrSession>;
+  verifiedByBill: Record<string, StoredVerifiedUpiPayment>;
+  usedUtrs: Record<string, string>; // normalized UTR -> billNo
+  usedTransactionIds: Record<string, string>; // normalized TxnId -> billNo
+}
+
+function readUpiPaymentsStore(): UpiPaymentsStore {
+  const parsed = readJsonFileWithBackup(
+    UPI_PAYMENTS_STORE_PATH,
+    (val): val is Partial<UpiPaymentsStore> => typeof val === 'object' && val !== null
+  );
+  return {
+    qrSessions:
+      parsed?.qrSessions && typeof parsed.qrSessions === 'object' ? parsed.qrSessions : {},
+    verifiedByBill:
+      parsed?.verifiedByBill && typeof parsed.verifiedByBill === 'object'
+        ? parsed.verifiedByBill
+        : {},
+    usedUtrs:
+      parsed?.usedUtrs && typeof parsed.usedUtrs === 'object' ? parsed.usedUtrs : {},
+    usedTransactionIds:
+      parsed?.usedTransactionIds && typeof parsed.usedTransactionIds === 'object'
+        ? parsed.usedTransactionIds
+        : {},
+  };
+}
+
+function writeUpiPaymentsStore(store: UpiPaymentsStore): void {
+  writeJsonFileWithBackup(UPI_PAYMENTS_STORE_PATH, store);
+}
+
+function normalizeUpiRefKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+}
+
+function formatIstDateTimeNow(): string {
+  return `${getTodayIstDate()} ${getNowIstTime()}`;
+}
+
+function isRazorpayGatewayConfigured(): boolean {
+  return Boolean(
+    (process.env.RAZORPAY_KEY_ID ?? '').trim() &&
+      (process.env.RAZORPAY_KEY_SECRET ?? '').trim()
+  );
+}
+
+function isRazorpayWebhookConfigured(): boolean {
+  return Boolean((process.env.RAZORPAY_WEBHOOK_SECRET ?? '').trim());
+}
+
+function getRazorpayBasicAuthHeader(): string {
+  const keyId = (process.env.RAZORPAY_KEY_ID ?? '').trim();
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET ?? '').trim();
+  return `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
+}
+
+function recordVerifiedUpiPayment(params: {
+  billNo: string;
+  paidAmount: number;
+  billTotal: number;
+  transactionId: string;
+  utr: string;
+  paymentDate?: string;
+  verificationSource: ServerVerificationSource;
+  provider: 'razorpay' | 'manual';
+  gatewayOrderId?: string;
+  verifiedBy?: string;
+}): {
+  status: 'recorded' | 'duplicate_idempotent' | 'conflict';
+  record?: StoredVerifiedUpiPayment;
+  error?: string;
+} {
+  const cleanBillNo = sanitizeDocKey(params.billNo, 64);
+  const normUtr = normalizeUpiRefKey(params.utr);
+  const normTxn = normalizeUpiRefKey(params.transactionId);
+
+  if (!cleanBillNo || normUtr.length < 6 || normTxn.length < 4) {
+    return { status: 'conflict', error: 'Invalid bill number, UTR, or transaction ID.' };
+  }
+
+  const store = readUpiPaymentsStore();
+  const existingForBill = store.verifiedByBill[cleanBillNo];
+
+  if (existingForBill) {
+    if (
+      normalizeUpiRefKey(existingForBill.utr) === normUtr ||
+      normalizeUpiRefKey(existingForBill.transactionId) === normTxn
+    ) {
+      return { status: 'duplicate_idempotent', record: existingForBill };
+    }
+    if (existingForBill.paymentStatus === 'PAID') {
+      return {
+        status: 'conflict',
+        error: `Bill ${cleanBillNo} is already verified as PAID (UTR: ${existingForBill.utr}). Duplicate confirmation blocked.`,
+      };
+    }
+  }
+
+  const existingUtrBill = store.usedUtrs[normUtr];
+  if (existingUtrBill && existingUtrBill !== cleanBillNo) {
+    return {
+      status: 'conflict',
+      error: `UTR ${params.utr.trim()} was already confirmed for bill ${existingUtrBill}. Duplicate UTR blocked.`,
+    };
+  }
+
+  const existingTxnBill = store.usedTransactionIds[normTxn];
+  if (existingTxnBill && existingTxnBill !== cleanBillNo) {
+    return {
+      status: 'conflict',
+      error: `Transaction ID ${params.transactionId.trim()} was already confirmed for bill ${existingTxnBill}.`,
+    };
+  }
+
+  const safePaid = Math.round(Math.max(0, Number(params.paidAmount) || 0) * 100) / 100;
+  const safeTotal = Math.round(Math.max(0, Number(params.billTotal) || safePaid) * 100) / 100;
+  const cumulativePaid =
+    existingForBill && existingForBill.paymentStatus === 'PARTIALLY PAID'
+      ? Math.round((existingForBill.paidAmount + safePaid) * 100) / 100
+      : safePaid;
+
+  const paymentStatus: ServerPaymentStatus =
+    safeTotal > 0 && cumulativePaid + 0.01 < safeTotal ? 'PARTIALLY PAID' : 'PAID';
+
+  const nowIst = formatIstDateTimeNow();
+  const record: StoredVerifiedUpiPayment = {
+    billNo: cleanBillNo,
+    paymentStatus,
+    paidAmount: cumulativePaid,
+    billTotal: safeTotal,
+    transactionId: params.transactionId.trim().slice(0, 120),
+    utr: params.utr.trim().slice(0, 80),
+    paymentDate: (params.paymentDate || nowIst).slice(0, 60),
+    verifiedAt: new Date().toISOString(),
+    verificationSource: params.verificationSource,
+    provider: params.provider,
+    gatewayOrderId: params.gatewayOrderId?.trim().slice(0, 120) || undefined,
+    verifiedBy: params.verifiedBy?.trim().slice(0, 120) || undefined,
+  };
+
+  store.verifiedByBill[cleanBillNo] = record;
+  store.usedUtrs[normUtr] = cleanBillNo;
+  store.usedTransactionIds[normTxn] = cleanBillNo;
+  writeUpiPaymentsStore(store);
+
+  // Also keep cached workspace bill record in sync if present
+  try {
+    const workspace = readWorkspace();
+    const cachedBill = workspace.bills[cleanBillNo];
+    if (cachedBill && typeof cachedBill === 'object') {
+      workspace.bills[cleanBillNo] = {
+        ...cachedBill,
+        paymentStatus: record.paymentStatus,
+        paidAmount: record.paidAmount,
+        paymentVerified: true,
+        paymentVerificationSource: record.verificationSource,
+        paymentTransactionId: record.transactionId,
+        paymentUtr: record.utr,
+        paymentDate: record.paymentDate,
+        paymentGatewayProvider: record.provider,
+        paymentGatewayOrderId: record.gatewayOrderId ?? '',
+      };
+      writeWorkspace(workspace);
+    }
+  } catch {
+    // Non-fatal if workspace cache has not synced this bill yet
+  }
+
+  return { status: 'recorded', record };
+}
+
 function safeEqualStrings(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
   const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
@@ -976,15 +1178,23 @@ export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
 
-  // If Vercel runtime pre-parsed req.body, mark stream consumed so express.json skips re-reading
+  // If Vercel runtime pre-parsed req.body, preserve rawBody for webhook HMAC checks and mark consumed
   app.use((req, _res, next) => {
     const rawBody = (req as unknown as { body?: unknown }).body;
     if (rawBody !== undefined) {
       if (typeof rawBody === 'string') {
+        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(rawBody, 'utf8');
         try {
           (req as unknown as { body?: unknown }).body = JSON.parse(rawBody);
         } catch {
           // Leave as-is if non-JSON string
+        }
+      } else if (Buffer.isBuffer(rawBody)) {
+        (req as unknown as { rawBody?: Buffer }).rawBody = rawBody;
+        try {
+          (req as unknown as { body?: unknown }).body = JSON.parse(rawBody.toString('utf8'));
+        } catch {
+          // Leave as-is if non-JSON buffer
         }
       }
       (req as unknown as { _body?: boolean })._body = true;
@@ -992,7 +1202,12 @@ export function createApiApp(): express.Express {
     next();
   });
 
-  const defaultJsonParser = express.json({ limit: '512kb' });
+  const defaultJsonParser = express.json({
+    limit: '512kb',
+    verify: (req, _res, buf) => {
+      (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    },
+  });
   const backupJsonParser = express.json({ limit: '6mb' });
   app.use((req, res, next) => {
     if (req.path === '/api/shop-data/restore-snapshot') {
@@ -3362,6 +3577,423 @@ export function createApiApp(): express.Express {
       email: accounts[accountIndex].email ?? '',
     });
   });
+
+  // =========================================================================
+  // UPI PAYMENT GATEWAY (RAZORPAY QR + WEBHOOK) & VERIFIED CONFIRMATION ROUTES
+  // =========================================================================
+
+  app.get(
+    '/api/upi-payments/config',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (_req: AuthenticatedShopRequest, res) => {
+      const gatewayConfigured = isRazorpayGatewayConfigured();
+      const webhookConfigured = isRazorpayWebhookConfigured();
+      res.json({
+        gatewayConfigured,
+        webhookConfigured,
+        provider: gatewayConfigured ? 'razorpay' : 'none',
+        webhookPath: '/api/upi-payments/webhook/razorpay',
+      });
+    }
+  );
+
+  app.post(
+    '/api/upi-payments/create-qr',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    async (req: AuthenticatedShopRequest, res) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const billNo = sanitizeDocKey(String(body.billNo ?? ''), 64);
+      const amount = Math.round((Number(body.amount) || 0) * 100) / 100;
+      const customerName = String(body.customerName ?? 'Customer').trim().slice(0, 80);
+      const customerPhone = String(body.customerPhone ?? '').trim().slice(0, 20);
+
+      if (!billNo || amount <= 0 || amount > 10000000) {
+        res.status(400).json({ error: 'Valid bill number and payable amount are required.' });
+        return;
+      }
+
+      const store = readUpiPaymentsStore();
+      const existingPayment = store.verifiedByBill[billNo];
+      if (existingPayment && existingPayment.paymentStatus === 'PAID') {
+        res.status(409).json({
+          error: `Bill ${billNo} is already verified as PAID (UTR: ${existingPayment.utr}).`,
+          verifiedPayment: existingPayment,
+        });
+        return;
+      }
+
+      if (!isRazorpayGatewayConfigured()) {
+        res.json({
+          gatewayConfigured: false,
+          provider: 'none',
+          billNo,
+          status: 'PENDING',
+          message:
+            'No UPI payment gateway is configured. Bill remains PENDING until Admin verifies payment with UTR.',
+        });
+        return;
+      }
+
+      try {
+        const amountPaise = Math.round(amount * 100);
+        const closeByEpoch = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
+        const rzpRes = await fetch('https://api.razorpay.com/v1/payments/qr_codes', {
+          method: 'POST',
+          headers: {
+            Authorization: getRazorpayBasicAuthHeader(),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            type: 'upi_qr',
+            name: 'AM Designs & Online Service Centre',
+            usage: 'single_use',
+            fixed_amount: true,
+            payment_amount: amountPaise,
+            description: `Bill ${billNo}${customerName ? ` - ${customerName}` : ''}`.slice(0, 250),
+            close_by: closeByEpoch,
+            notes: {
+              billNo,
+              customerName,
+              customerPhone,
+            },
+          }),
+        });
+
+        const rzpData = (await rzpRes.json().catch(() => ({}))) as {
+          id?: string;
+          image_url?: string;
+          error?: { description?: string };
+        };
+
+        if (!rzpRes.ok || !rzpData.id || !rzpData.image_url) {
+          res.status(502).json({
+            error:
+              rzpData.error?.description ||
+              'Unable to generate Razorpay UPI QR code. Check Razorpay API credentials.',
+          });
+          return;
+        }
+
+        const session: StoredUpiQrSession = {
+          billNo,
+          qrId: rzpData.id,
+          imageUrl: rzpData.image_url,
+          amount,
+          provider: 'razorpay',
+          createdAt: new Date().toISOString(),
+          customerName,
+          customerPhone,
+        };
+        store.qrSessions[billNo] = session;
+        writeUpiPaymentsStore(store);
+
+        res.json({
+          gatewayConfigured: true,
+          provider: 'razorpay',
+          billNo,
+          qrId: session.qrId,
+          imageUrl: session.imageUrl,
+          amount: session.amount,
+          status: 'PENDING',
+        });
+      } catch (err) {
+        console.error('[UPI Gateway] Razorpay QR creation error:', err);
+        res.status(502).json({
+          error: 'Could not reach Razorpay UPI QR API. Bill remains PENDING.',
+        });
+      }
+    }
+  );
+
+  // Public Razorpay Webhook endpoint — cryptographically verifies HMAC-SHA256 signature over exact rawBody
+  app.post('/api/upi-payments/webhook/razorpay', (req, res) => {
+    const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET ?? '').trim();
+    if (!webhookSecret) {
+      res.status(503).json({ error: 'Razorpay webhook secret is not configured.' });
+      return;
+    }
+
+    const signatureHeader = String(req.headers['x-razorpay-signature'] ?? '').trim();
+    const rawBodyBuf = (req as unknown as { rawBody?: Buffer }).rawBody;
+    if (!signatureHeader || !rawBodyBuf || rawBodyBuf.length === 0) {
+      res.status(401).json({ error: 'Missing webhook signature or payload.' });
+      return;
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawBodyBuf)
+      .digest('hex');
+
+    if (!safeEqualStrings(signatureHeader.toLowerCase(), expectedSig.toLowerCase())) {
+      res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
+      return;
+    }
+
+    const eventPayload = (req.body ?? {}) as {
+      event?: string;
+      payload?: {
+        payment?: {
+          entity?: {
+            id?: string;
+            amount?: number;
+            status?: string;
+            order_id?: string;
+            created_at?: number;
+            acquirer_data?: { rrn?: string; upi_transaction_id?: string };
+            notes?: Record<string, string>;
+          };
+        };
+        qr_code?: {
+          entity?: {
+            id?: string;
+            payment_amount?: number;
+            notes?: Record<string, string>;
+          };
+        };
+      };
+    };
+
+    const eventName = String(eventPayload.event ?? '').trim();
+    if (eventName !== 'qr_code.credited' && eventName !== 'payment.captured') {
+      res.json({ ok: true, ignored: true, event: eventName });
+      return;
+    }
+
+    const paymentEntity = eventPayload.payload?.payment?.entity;
+    const qrEntity = eventPayload.payload?.qr_code?.entity;
+
+    const paymentStatusRaw = String(paymentEntity?.status ?? '').toLowerCase();
+    if (paymentEntity && paymentStatusRaw && paymentStatusRaw !== 'captured') {
+      res.json({ ok: true, ignored: true, reason: `Payment status is ${paymentStatusRaw}` });
+      return;
+    }
+
+    const store = readUpiPaymentsStore();
+    let billNo = sanitizeDocKey(
+      String(qrEntity?.notes?.billNo ?? paymentEntity?.notes?.billNo ?? ''),
+      64
+    );
+
+    if (!billNo && qrEntity?.id) {
+      const matchedSession = Object.values(store.qrSessions).find(
+        (s) => s.qrId === qrEntity.id
+      );
+      if (matchedSession) billNo = matchedSession.billNo;
+    }
+
+    if (!billNo) {
+      res.json({ ok: true, ignored: true, reason: 'No matching billNo in webhook metadata.' });
+      return;
+    }
+
+    const transactionId = String(paymentEntity?.id ?? '').trim();
+    const utr = String(
+      paymentEntity?.acquirer_data?.rrn ||
+        paymentEntity?.acquirer_data?.upi_transaction_id ||
+        transactionId
+    ).trim();
+    const paidAmount = Math.round(((Number(paymentEntity?.amount) || 0) / 100) * 100) / 100;
+    const sessionAmount = store.qrSessions[billNo]?.amount ?? paidAmount;
+
+    if (!transactionId || paidAmount <= 0) {
+      res.status(400).json({ error: 'Incomplete payment confirmation payload.' });
+      return;
+    }
+
+    const result = recordVerifiedUpiPayment({
+      billNo,
+      paidAmount,
+      billTotal: sessionAmount,
+      transactionId,
+      utr,
+      paymentDate: formatIstDateTimeNow(),
+      verificationSource: 'razorpay_webhook',
+      provider: 'razorpay',
+      gatewayOrderId: qrEntity?.id || paymentEntity?.order_id,
+    });
+
+    if (result.status === 'conflict') {
+      res.status(200).json({ ok: true, duplicateBlocked: true, message: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      billNo,
+      status: result.status,
+      paymentStatus: result.record?.paymentStatus ?? 'PAID',
+    });
+  });
+
+  app.get(
+    '/api/upi-payments/status/:billNo',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    async (req: AuthenticatedShopRequest, res) => {
+      const billNo = sanitizeDocKey(String(req.params.billNo ?? ''), 64);
+      if (!billNo) {
+        res.status(400).json({ error: 'Invalid bill number.' });
+        return;
+      }
+
+      const gatewayConfigured = isRazorpayGatewayConfigured();
+      const store = readUpiPaymentsStore();
+      const existing = store.verifiedByBill[billNo];
+
+      if (existing) {
+        res.json({
+          billNo,
+          verified: true,
+          gatewayConfigured,
+          paymentStatus: existing.paymentStatus,
+          paidAmount: existing.paidAmount,
+          transactionId: existing.transactionId,
+          utr: existing.utr,
+          paymentDate: existing.paymentDate,
+          verificationSource: existing.verificationSource,
+          provider: existing.provider,
+          gatewayOrderId: existing.gatewayOrderId ?? '',
+        });
+        return;
+      }
+
+      // If Razorpay gateway is configured and a QR session exists for this bill, verify directly via Razorpay API
+      const qrSession = store.qrSessions[billNo];
+      if (gatewayConfigured && qrSession?.qrId) {
+        try {
+          const rzpRes = await fetch(
+            `https://api.razorpay.com/v1/payments/qr_codes/${encodeURIComponent(qrSession.qrId)}/payments`,
+            {
+              method: 'GET',
+              headers: { Authorization: getRazorpayBasicAuthHeader() },
+            }
+          );
+
+          if (rzpRes.ok) {
+            const payload = (await rzpRes.json().catch(() => ({}))) as {
+              items?: Array<{
+                id?: string;
+                amount?: number;
+                status?: string;
+                order_id?: string;
+                acquirer_data?: { rrn?: string; upi_transaction_id?: string };
+              }>;
+            };
+            const captured = (payload.items ?? []).find(
+              (item) => String(item.status ?? '').toLowerCase() === 'captured' && item.id
+            );
+
+            if (captured && captured.id) {
+              const paidAmount = Math.round(((Number(captured.amount) || 0) / 100) * 100) / 100;
+              const utr = String(
+                captured.acquirer_data?.rrn ||
+                  captured.acquirer_data?.upi_transaction_id ||
+                  captured.id
+              ).trim();
+
+              const recorded = recordVerifiedUpiPayment({
+                billNo,
+                paidAmount,
+                billTotal: qrSession.amount,
+                transactionId: captured.id,
+                utr,
+                paymentDate: formatIstDateTimeNow(),
+                verificationSource: 'razorpay_api',
+                provider: 'razorpay',
+                gatewayOrderId: qrSession.qrId,
+              });
+
+              if (recorded.record) {
+                res.json({
+                  billNo,
+                  verified: true,
+                  gatewayConfigured,
+                  paymentStatus: recorded.record.paymentStatus,
+                  paidAmount: recorded.record.paidAmount,
+                  transactionId: recorded.record.transactionId,
+                  utr: recorded.record.utr,
+                  paymentDate: recorded.record.paymentDate,
+                  verificationSource: recorded.record.verificationSource,
+                  provider: recorded.record.provider,
+                  gatewayOrderId: recorded.record.gatewayOrderId ?? '',
+                });
+                return;
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('[UPI Gateway] Razorpay status poll failed:', err);
+        }
+      }
+
+      res.json({
+        billNo,
+        verified: false,
+        gatewayConfigured,
+        paymentStatus: 'PENDING',
+        hasGatewayQr: Boolean(qrSession?.qrId),
+        qrId: qrSession?.qrId ?? '',
+        imageUrl: qrSession?.imageUrl ?? '',
+      });
+    }
+  );
+
+  app.post(
+    '/api/upi-payments/manual-confirm',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req: AuthenticatedShopRequest, res) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const billNo = sanitizeDocKey(String(body.billNo ?? ''), 64);
+      const amount = Math.round((Number(body.amount) || 0) * 100) / 100;
+      const billTotal = Math.round((Number(body.billTotal) || amount) * 100) / 100;
+      const utr = String(body.utr ?? '').trim();
+      const transactionId =
+        String(body.transactionId ?? '').trim() || `MANUAL-${normalizeUpiRefKey(utr)}`;
+
+      if (!billNo) {
+        res.status(400).json({ error: 'Valid bill number is required.' });
+        return;
+      }
+      if (amount <= 0 || amount > 10000000) {
+        res.status(400).json({ error: 'Enter a valid verified payment amount greater than 0.' });
+        return;
+      }
+      if (normalizeUpiRefKey(utr).length < 6) {
+        res.status(400).json({
+          error:
+            'Enter the verified UPI UTR / Bank Reference Number (at least 6 letters/digits) before confirming payment.',
+        });
+        return;
+      }
+
+      const result = recordVerifiedUpiPayment({
+        billNo,
+        paidAmount: amount,
+        billTotal,
+        transactionId,
+        utr,
+        paymentDate: formatIstDateTimeNow(),
+        verificationSource: 'admin_manual',
+        provider: 'manual',
+        verifiedBy: req.shopUser?.sub ?? 'admin',
+      });
+
+      if (result.status === 'conflict' || !result.record) {
+        res.status(409).json({ error: result.error || 'Duplicate payment confirmation blocked.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        duplicateIdempotent: result.status === 'duplicate_idempotent',
+        payment: result.record,
+      });
+    }
+  );
 
   // Ensure unknown /api/* requests return JSON 404 instead of SPA index.html
   app.use('/api', (_req, res) => {

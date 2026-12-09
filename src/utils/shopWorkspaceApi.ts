@@ -590,3 +590,172 @@ export async function deleteAdminPayslipRecord(
   }
 }
 
+export interface UpiGatewayConfigResponse {
+  gatewayConfigured: boolean;
+  webhookConfigured: boolean;
+  provider: 'razorpay' | 'none';
+  webhookPath: string;
+}
+
+export interface UpiGatewayQrResponse {
+  gatewayConfigured: boolean;
+  provider: 'razorpay' | 'none';
+  billNo: string;
+  qrId?: string;
+  imageUrl?: string;
+  amount?: number;
+  status: 'PENDING' | 'PAID';
+  message?: string;
+}
+
+export interface UpiPaymentStatusResponse {
+  billNo: string;
+  verified: boolean;
+  gatewayConfigured: boolean;
+  paymentStatus: 'PENDING' | 'PAID' | 'PARTIALLY PAID' | 'CANCELLED';
+  paidAmount?: number;
+  transactionId?: string;
+  utr?: string;
+  paymentDate?: string;
+  verificationSource?: 'razorpay_webhook' | 'razorpay_api' | 'admin_manual';
+  provider?: 'razorpay' | 'manual';
+  gatewayOrderId?: string;
+  hasGatewayQr?: boolean;
+  qrId?: string;
+  imageUrl?: string;
+}
+
+export interface AdminManualPaymentConfirmResponse {
+  ok: boolean;
+  duplicateIdempotent?: boolean;
+  payment: {
+    billNo: string;
+    paymentStatus: 'PENDING' | 'PAID' | 'PARTIALLY PAID' | 'CANCELLED';
+    paidAmount: number;
+    billTotal: number;
+    transactionId: string;
+    utr: string;
+    paymentDate: string;
+    verifiedAt: string;
+    verificationSource: 'admin_manual';
+    provider: 'manual';
+  };
+}
+
+export async function fetchUpiGatewayConfig(
+  token: string
+): Promise<UpiGatewayConfigResponse> {
+  const res = await fetch(apiUrl('/api/upi-payments/config'), {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<UpiGatewayConfigResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to check UPI payment gateway configuration.');
+  }
+  return {
+    gatewayConfigured: Boolean(data.gatewayConfigured),
+    webhookConfigured: Boolean(data.webhookConfigured),
+    provider: data.provider === 'razorpay' ? 'razorpay' : 'none',
+    webhookPath: data.webhookPath || '/api/upi-payments/webhook/razorpay',
+  };
+}
+
+export async function createGatewayUpiQr(
+  token: string,
+  payload: {
+    billNo: string;
+    amount: number;
+    customerName: string;
+    customerPhone: string;
+  }
+): Promise<UpiGatewayQrResponse> {
+  const res = await fetch(apiUrl('/api/upi-payments/create-qr'), {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<UpiGatewayQrResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to create verified UPI QR code.');
+  }
+  return {
+    gatewayConfigured: Boolean(data.gatewayConfigured),
+    provider: data.provider === 'razorpay' ? 'razorpay' : 'none',
+    billNo: data.billNo || payload.billNo,
+    qrId: data.qrId,
+    imageUrl: data.imageUrl,
+    amount: data.amount ?? payload.amount,
+    status: data.status === 'PAID' ? 'PAID' : 'PENDING',
+    message: data.message,
+  };
+}
+
+export async function checkUpiPaymentStatus(
+  token: string,
+  billNo: string
+): Promise<UpiPaymentStatusResponse> {
+  const res = await fetch(
+    apiUrl(`/api/upi-payments/status/${encodeURIComponent(billNo)}`),
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<UpiPaymentStatusResponse> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to check UPI payment verification status.');
+  }
+  return {
+    billNo: data.billNo || billNo,
+    verified: Boolean(data.verified),
+    gatewayConfigured: Boolean(data.gatewayConfigured),
+    paymentStatus: data.paymentStatus || 'PENDING',
+    paidAmount: data.paidAmount,
+    transactionId: data.transactionId,
+    utr: data.utr,
+    paymentDate: data.paymentDate,
+    verificationSource: data.verificationSource,
+    provider: data.provider,
+    gatewayOrderId: data.gatewayOrderId,
+    hasGatewayQr: Boolean(data.hasGatewayQr),
+    qrId: data.qrId,
+    imageUrl: data.imageUrl,
+  };
+}
+
+export async function submitAdminManualPaymentConfirmation(
+  token: string,
+  payload: {
+    billNo: string;
+    amount: number;
+    billTotal: number;
+    utr: string;
+    transactionId?: string;
+  }
+): Promise<AdminManualPaymentConfirmResponse> {
+  const res = await fetch(apiUrl('/api/upi-payments/manual-confirm'), {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<AdminManualPaymentConfirmResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.payment) {
+    throw new Error(data.error || 'Unable to confirm payment.');
+  }
+  return {
+    ok: Boolean(data.ok),
+    duplicateIdempotent: Boolean(data.duplicateIdempotent),
+    payment: data.payment,
+  };
+}
+
+

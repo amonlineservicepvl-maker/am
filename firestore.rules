@@ -169,7 +169,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'billNo', 'docType', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
-          'paymentStatus', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
+          'paymentStatus', 'paidAmount', 'paymentVerified', 'paymentVerificationSource',
+          'paymentTransactionId', 'paymentUtr', 'paymentDate', 'paymentGatewayOrderId',
+          'paymentGatewayProvider', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
           'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
           'totalAmount', 'pointsEarned', 'pointsRedeemed', 'createdAtTs', 'updatedAtTs',
           'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
@@ -183,7 +185,16 @@ service cloud.firestore {
         && data.customerPhone is string && data.customerPhone.size() <= 20
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
         && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 80
-        && data.paymentStatus is string && data.paymentStatus in ['Paid', 'To Be Paid']
+        && data.paymentStatus is string
+        && data.paymentStatus in ['PENDING', 'PAID', 'PARTIALLY PAID', 'CANCELLED', 'Paid', 'To Be Paid']
+        && (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0))
+        && (!('paymentVerified' in data) || data.paymentVerified is bool)
+        && (!('paymentVerificationSource' in data) || (data.paymentVerificationSource is string && data.paymentVerificationSource in ['razorpay_webhook', 'razorpay_api', 'admin_manual', 'none']))
+        && (!('paymentTransactionId' in data) || (data.paymentTransactionId is string && data.paymentTransactionId.size() <= 128))
+        && (!('paymentUtr' in data) || (data.paymentUtr is string && data.paymentUtr.size() <= 128))
+        && (!('paymentDate' in data) || (data.paymentDate is string && data.paymentDate.size() <= 64))
+        && (!('paymentGatewayOrderId' in data) || (data.paymentGatewayOrderId is string && data.paymentGatewayOrderId.size() <= 128))
+        && (!('paymentGatewayProvider' in data) || (data.paymentGatewayProvider is string && data.paymentGatewayProvider.size() <= 40))
         && (!('subtotal' in data) || (data.subtotal is number && data.subtotal >= 0))
         && data.discountAmount is string && data.discountAmount.size() <= 20
         && (!('gstRate' in data) || (data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 100))
@@ -655,6 +666,52 @@ service cloud.firestore {
         && data.createdAtTs == request.time;
     }
 
+    function isValidBillSequence(data, docId) {
+      return data.keys().hasAll([
+          'id', 'prefix', 'nextNumber', 'lastIssuedBillNo',
+          'updatedAt', 'updatedBy', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'prefix', 'nextNumber', 'lastIssuedBillNo',
+          'updatedAt', 'updatedBy', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 64
+        && data.prefix is string && data.prefix.size() >= 1 && data.prefix.size() <= 16
+        && data.nextNumber is int && data.nextNumber >= 2901 && data.nextNumber <= 100000000
+        && data.lastIssuedBillNo is string && data.lastIssuedBillNo.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidBillPayment(data, docId) {
+      return data.keys().hasAll([
+          'id', 'billNo', 'amount', 'paymentMode', 'paymentStatus',
+          'transactionId', 'utr', 'paymentDate', 'verificationSource',
+          'verifiedBy', 'customerName', 'customerPhone', 'createdAtMillis', 'createdAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'billNo', 'amount', 'paymentMode', 'paymentStatus',
+          'transactionId', 'utr', 'paymentDate', 'verificationSource',
+          'verifiedBy', 'customerName', 'customerPhone', 'createdAtMillis', 'createdAtTs'
+        ])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 128
+        && data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 80
+        && data.paymentStatus is string && data.paymentStatus in ['PAID', 'PARTIALLY PAID']
+        && data.transactionId is string && data.transactionId.size() >= 1 && data.transactionId.size() <= 128
+        && data.utr is string && data.utr.size() >= 1 && data.utr.size() <= 128
+        && data.paymentDate is string && data.paymentDate.size() >= 1 && data.paymentDate.size() <= 64
+        && data.verificationSource is string && data.verificationSource in ['razorpay_webhook', 'razorpay_api', 'admin_manual']
+        && data.verifiedBy is string && data.verifiedBy.size() >= 1 && data.verifiedBy.size() <= 120
+        && data.customerName is string && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() <= 20
+        && data.createdAtMillis is int && data.createdAtMillis >= 0
+        && data.createdAtTs == request.time;
+    }
+
     // Connection health check endpoint (read-only single doc check)
     match /test/connection {
       allow get: if true;
@@ -777,7 +834,9 @@ service cloud.firestore {
         && incoming().createdAtTs == existing().createdAtTs
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'docType', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
-          'paymentStatus', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
+          'paymentStatus', 'paidAmount', 'paymentVerified', 'paymentVerificationSource',
+          'paymentTransactionId', 'paymentUtr', 'paymentDate', 'paymentGatewayOrderId',
+          'paymentGatewayProvider', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
           'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
           'totalAmount', 'pointsEarned', 'pointsRedeemed', 'updatedAtTs',
           'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
@@ -1111,6 +1170,37 @@ service cloud.firestore {
       allow create: if isValidId(backupId)
         && isShopOwner()
         && isValidDataBackup(incoming(), backupId);
+      allow update, delete: if false;
+    }
+
+    // Shop-Only Atomic Monotonic Sequential Bill Number Counter (never decrements or deletes)
+    match /bill_sequences/{seqId} {
+      allow get: if isValidId(seqId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(seqId)
+        && isShopOwner()
+        && isValidBillSequence(incoming(), seqId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(seqId)
+        && isShopOwner()
+        && isValidBillSequence(incoming(), seqId)
+        && incoming().id == existing().id
+        && incoming().prefix == existing().prefix
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().nextNumber > existing().nextNumber
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nextNumber', 'lastIssuedBillNo', 'updatedAt', 'updatedBy', 'updatedAtTs'
+        ]);
+      allow delete: if false;
+    }
+
+    // Immutable Append-Only Verified Bill Payment Transactions Ledger (prevents duplicate payment confirmations)
+    match /bill_payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(paymentId)
+        && isShopOwner()
+        && isValidBillPayment(incoming(), paymentId);
       allow update, delete: if false;
     }
   }

@@ -66,18 +66,28 @@ import {
   type ServiceRequestStatus,
 } from '../utils/customerAccounts';
 import {
+  BILL_PAYMENT_STATUSES,
+  BILL_SEQUENCE_START_NUMBER,
   clearLegacyLocalCreditsAndBills,
+  confirmBillPaymentInFirestore,
+  createBillWithAtomicSequenceInFirestore,
   deleteCustomerCreditInFirestore,
   deleteSavedBillInFirestore,
+  DuplicatePaymentError,
+  extractHighestSequentialBillNumber,
   formatFriendlyFirestoreBillError,
   loadLegacyLocalCreditsAndBills,
+  normalizePaymentStatus,
+  peekNextBillNumberFromFirestore,
   sanitizeBillDocId,
   subscribeToCustomerCredits,
   subscribeToSavedBills,
   upsertCustomerCreditInFirestore,
   upsertSavedBillInFirestore,
   type BillLineItem,
+  type BillPaymentStatus,
   type CustomerCreditRecord,
+  type PaymentVerificationSource,
   type SavedBillRecord,
 } from '../utils/customerCredits';
 import {
@@ -89,13 +99,18 @@ import {
   saveVaultSectionPatch,
 } from '../utils/permanentVault';
 import {
+  checkUpiPaymentStatus,
+  createGatewayUpiQr,
   deleteShopBillOnServer,
   deleteShopCreditOnServer,
   exportFullShopBackupFromServer,
   fetchShopWorkspace,
+  fetchUpiGatewayConfig,
   restoreWorkspaceSnapshotOnServer,
   saveShopBillOnServer,
   saveShopCreditOnServer,
+  submitAdminManualPaymentConfirmation,
+  type UpiGatewayConfigResponse,
 } from '../utils/shopWorkspaceApi';
 import {
   BILL_PAPER_SIZES,
@@ -124,13 +139,12 @@ const PAYMENT_MODES = [
   'Credit / Pay Later',
 ] as const;
 
-const PAYMENT_STATUSES = ['Paid', 'To Be Paid'] as const;
-
 const STUDIO_UPI_ID = 'paytm.s210yns@pty';
 const STUDIO_UPI_NAME = 'Abimanyu M';
 const STUDIO_STATIC_QR_IMAGE = '/assets/aistudio/upi_qr_only.png';
 const STUDIO_STAMP_IMAGE =
   '/assets/aistudio/WhatsApp_Image_2026-12-02_at_6.26.48_PM_9801871e.jpeg';
+const STUDIO_LOGO_IMAGE = '/assets/am-logo-transparent.png';
 
 function normalizePhone(input: string): string {
   const digits = input.replace(/\D/g, '');
@@ -139,8 +153,31 @@ function normalizePhone(input: string): string {
   return digits;
 }
 
-function generateNewBillNumber(): string {
-  return `AM-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`;
+function getNextLocalSequentialBillNo(bills: SavedBillRecord[] = []): string {
+  const highest = extractHighestSequentialBillNumber(bills);
+  return `AM-${Math.max(BILL_SEQUENCE_START_NUMBER, highest + 1)}`;
+}
+
+function getPaymentStatusBadgeClasses(status: string): string {
+  const normalized = normalizePaymentStatus(status);
+  if (normalized === 'PAID') {
+    return 'border-emerald-300 bg-emerald-50 text-emerald-800';
+  }
+  if (normalized === 'PARTIALLY PAID') {
+    return 'border-blue-300 bg-blue-50 text-blue-800';
+  }
+  if (normalized === 'CANCELLED') {
+    return 'border-rose-300 bg-rose-50 text-rose-800';
+  }
+  return 'border-amber-300 bg-amber-50 text-amber-800';
+}
+
+function getPaymentStatusTextClasses(status: string): string {
+  const normalized = normalizePaymentStatus(status);
+  if (normalized === 'PAID') return 'text-emerald-700';
+  if (normalized === 'PARTIALLY PAID') return 'text-blue-700';
+  if (normalized === 'CANCELLED') return 'text-rose-700';
+  return 'text-amber-700';
 }
 
 function getFormattedNow(): string {
@@ -368,7 +405,9 @@ export function OnlineBillingPaymentsSection({
   }, [isFirebaseShopOwner, shopBearerToken]);
 
   const [editingBillNo, setEditingBillNo] = useState<string | null>(null);
-  const [billNumber, setBillNumber] = useState<string>(() => generateNewBillNumber());
+  const [billNumber, setBillNumber] = useState<string>(() =>
+    getNextLocalSequentialBillNo()
+  );
   const [billDateTime, setBillDateTime] = useState<string>(() => getFormattedNow());
 
   const [paperSize, setPaperSize] = useState<BillPaperSizeId>('a4');
@@ -380,12 +419,83 @@ export function OnlineBillingPaymentsSection({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [paymentMode, setPaymentMode] = useState<string>(PAYMENT_MODES[0]);
-  const [paymentStatus, setPaymentStatus] = useState<string>(PAYMENT_STATUSES[0]);
+  const [paymentStatus, setPaymentStatus] = useState<BillPaymentStatus>('PENDING');
+  const [paidAmount, setPaidAmount] = useState<number>(0);
+  const [paymentVerified, setPaymentVerified] = useState<boolean>(false);
+  const [paymentVerificationSource, setPaymentVerificationSource] =
+    useState<PaymentVerificationSource>('none');
+  const [paymentTransactionId, setPaymentTransactionId] = useState('');
+  const [paymentUtr, setPaymentUtr] = useState('');
+  const [paymentDate, setPaymentDate] = useState('');
+  const [paymentGatewayOrderId, setPaymentGatewayOrderId] = useState('');
+  const [paymentGatewayProvider, setPaymentGatewayProvider] = useState('');
+
+  // UPI Gateway (Razorpay) & Admin Manual Payment Confirmation states
+  const [upiGatewayConfig, setUpiGatewayConfig] = useState<UpiGatewayConfigResponse | null>(null);
+  const [gatewayQrImageUrl, setGatewayQrImageUrl] = useState<string | null>(null);
+  const [gatewayQrId, setGatewayQrId] = useState<string>('');
+  const [creatingGatewayQr, setCreatingGatewayQr] = useState(false);
+  const [checkingGatewayStatus, setCheckingGatewayStatus] = useState(false);
+  const [confirmingManualPayment, setConfirmingManualPayment] = useState(false);
+  const [manualUtrInput, setManualUtrInput] = useState('');
+  const [manualPaidAmountInput, setManualPaidAmountInput] = useState('');
+  const [upiVerifyNotice, setUpiVerifyNotice] = useState<string | null>(null);
+  const [upiVerifyError, setUpiVerifyError] = useState<string | null>(null);
+  const confirmingGatewaySyncRef = useRef(false);
+
   const [discountAmount, setDiscountAmount] = useState('');
   const [gstRateInput, setGstRateInput] = useState('0');
   const [redeemCreditsInput, setRedeemCreditsInput] = useState('');
   const [autoTriggerSms, setAutoTriggerSms] = useState(true);
   const [billNotes, setBillNotes] = useState('');
+
+  // Keep the preview Bill Number synced with the authoritative Firestore sequential counter for new bills
+  useEffect(() => {
+    if (editingBillNo !== null) return;
+    let active = true;
+    const localPreview = getNextLocalSequentialBillNo(recentBills);
+    setBillNumber(localPreview);
+    if (isFirebaseShopOwner) {
+      peekNextBillNumberFromFirestore(recentBills)
+        .then((nextNo) => {
+          if (active && editingBillNo === null) {
+            setBillNumber(nextNo);
+          }
+        })
+        .catch(() => {
+          // Fallback to local sequential estimate
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [editingBillNo, isFirebaseShopOwner, recentBills]);
+
+  // Fetch Razorpay UPI Gateway configuration on Admin session
+  useEffect(() => {
+    if (!isAdmin || !shopBearerToken) {
+      setUpiGatewayConfig(null);
+      return;
+    }
+    let active = true;
+    fetchUpiGatewayConfig(shopBearerToken)
+      .then((cfg) => {
+        if (active) setUpiGatewayConfig(cfg);
+      })
+      .catch(() => {
+        if (active) {
+          setUpiGatewayConfig({
+            gatewayConfigured: false,
+            webhookConfigured: false,
+            provider: 'none',
+            webhookPath: '/api/upi-payments/webhook/razorpay',
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, shopBearerToken]);
 
   const [serviceSearchQuery, setServiceSearchQuery] = useState('');
   const [servicePickerOpen, setServicePickerOpen] = useState(false);
@@ -626,7 +736,7 @@ export function OnlineBillingPaymentsSection({
     };
   }, [paymentMode, billingMath.netPayable, upiPayHref]);
 
-  const activeBillQrSrc = dynamicQrDataUrl ?? STUDIO_STATIC_QR_IMAGE;
+  const activeBillQrSrc = gatewayQrImageUrl ?? dynamicQrDataUrl ?? STUDIO_STATIC_QR_IMAGE;
 
   const buildSmsMessageText = () => {
     const nameLabel = customerName.trim() || 'Customer';
@@ -731,9 +841,20 @@ export function OnlineBillingPaymentsSection({
     }
   };
 
-  const persistBill = async (triggerSmsAfterSave: boolean) => {
-    if (savingBillLockRef.current) return;
-    if (!validateBeforeSave(triggerSmsAfterSave)) return;
+  const persistBill = async (
+    triggerSmsAfterSave: boolean,
+    paymentOverride?: {
+      paymentStatus: BillPaymentStatus;
+      paidAmount: number;
+      paymentVerified: boolean;
+      paymentVerificationSource: PaymentVerificationSource;
+      paymentTransactionId: string;
+      paymentUtr: string;
+      paymentDate: string;
+    }
+  ): Promise<string | null> => {
+    if (savingBillLockRef.current) return null;
+    if (!validateBeforeSave(triggerSmsAfterSave)) return null;
 
     if (!isFirebaseShopOwner) {
       setShowOwnerCloudPanel(true);
@@ -741,15 +862,35 @@ export function OnlineBillingPaymentsSection({
       setBillError(
         `Please sign in as verified Shop Owner (${SHOP_OWNER_EMAIL}) using Google Sign-in or Owner Email & Password above so your bill is saved permanently in Firebase Firestore.`
       );
-      return;
+      return null;
     }
 
-    const cleanBillNo = sanitizeBillDocId(billNumber);
     const finalName = customerName.trim() || 'Walk-in Customer';
     const hasValidPhone = /^[6-9]\d{9}$/.test(normalizedCustomerPhone);
+    const isExplicitEdit = Boolean(editingBillNo);
+    const editCleanBillNo = editingBillNo ? sanitizeBillDocId(editingBillNo) : '';
+    const existingBill = isExplicitEdit
+      ? recentBills.find((b) => b.billNo === editCleanBillNo)
+      : undefined;
 
-    const existingBill = recentBills.find((b) => b.billNo === cleanBillNo);
-    const isExplicitEdit = Boolean(editingBillNo && editingBillNo === cleanBillNo);
+    const requestedStatus = paymentOverride?.paymentStatus ?? paymentStatus;
+    const requestedVerified = paymentOverride?.paymentVerified ?? paymentVerified;
+    const requestedSource =
+      paymentOverride?.paymentVerificationSource ?? paymentVerificationSource;
+    const requestedTxnId = paymentOverride?.paymentTransactionId ?? paymentTransactionId;
+    const requestedUtr = paymentOverride?.paymentUtr ?? paymentUtr;
+    const requestedPayDate = paymentOverride?.paymentDate ?? paymentDate;
+    const requestedPaidAmt = paymentOverride?.paidAmount ?? paidAmount;
+
+    // Enforce verified UPI rule: UPI bills remain PENDING unless verified via gateway or Admin UTR confirmation
+    const effectiveStatus: BillPaymentStatus =
+      paymentMode.includes('UPI') && requestedStatus === 'PAID' && !requestedVerified
+        ? 'PENDING'
+        : normalizePaymentStatus(requestedStatus);
+
+    if (effectiveStatus !== paymentStatus) {
+      setPaymentStatus(effectiveStatus);
+    }
 
     savingBillLockRef.current = true;
     setIsSavingBill(true);
@@ -758,14 +899,28 @@ export function OnlineBillingPaymentsSection({
     setSavedFeedback(null);
 
     try {
-      const billPayload: SavedBillRecord = {
-        billNo: cleanBillNo,
+      const baseDraft: Omit<SavedBillRecord, 'billNo'> = {
         date: billDateTime.trim() || getFormattedNow(),
         customerUid: customerUid.trim(),
         customerPhone: hasValidPhone ? normalizedCustomerPhone : '',
         customerName: finalName,
         paymentMode,
-        paymentStatus,
+        paymentStatus: effectiveStatus,
+        paidAmount:
+          effectiveStatus === 'PAID'
+            ? requestedPaidAmt > 0
+              ? requestedPaidAmt
+              : billingMath.netPayable
+            : effectiveStatus === 'PARTIALLY PAID'
+              ? requestedPaidAmt
+              : 0,
+        paymentVerified: requestedVerified,
+        paymentVerificationSource: requestedSource,
+        paymentTransactionId: requestedTxnId,
+        paymentUtr: requestedUtr,
+        paymentDate: requestedPayDate,
+        paymentGatewayOrderId,
+        paymentGatewayProvider,
         subtotal: billingMath.subtotal,
         discountAmount,
         gstRate: billingMath.gstRate,
@@ -780,15 +935,47 @@ export function OnlineBillingPaymentsSection({
         pointsRedeemed: hasValidPhone ? billingMath.creditsRedeemed : 0,
       };
 
-      // 1. Authoritative permanent write to Firebase Firestore (checks real doc existence + blocks duplicates)
-      const firestoreWriteResult = await upsertSavedBillInFirestore(billPayload, {
-        allowOverwrite: isExplicitEdit,
-      });
+      // 1. Authoritative permanent write to Firebase Firestore:
+      //    - Brand-new bills atomically allocate the next sequential AM-2901+ number & write in one transaction
+      //    - Explicit edits update only that existing bill doc
+      let assignedBillNo = editCleanBillNo;
+      let wasUpdated = false;
+
+      if (isExplicitEdit && editCleanBillNo) {
+        const res = await upsertSavedBillInFirestore(
+          { ...baseDraft, billNo: editCleanBillNo },
+          { allowOverwrite: true }
+        );
+        assignedBillNo = res.billNo;
+        wasUpdated = res.updated;
+      } else {
+        const res = await createBillWithAtomicSequenceInFirestore(baseDraft, recentBills);
+        assignedBillNo = res.billNo;
+        wasUpdated = false;
+      }
+
+      const billPayload: SavedBillRecord = {
+        ...baseDraft,
+        billNo: assignedBillNo,
+      };
 
       // 2. Update customer credits ledger in Firestore after bill is confirmed saved
       let updatedPoints: number | null = null;
       if (hasValidPhone) {
         const nextMap = { ...customersMap };
+
+        const computeUnpaidDue = (
+          status: string,
+          mode: string,
+          total: number,
+          paid: number
+        ): number => {
+          const norm = normalizePaymentStatus(status);
+          if (norm === 'CANCELLED' || norm === 'PAID') return 0;
+          if (norm === 'PARTIALLY PAID') return Math.max(0, total - Math.max(0, paid));
+          if (norm === 'PENDING' || mode === 'Credit / Pay Later') return total;
+          return 0;
+        };
 
         if (
           isExplicitEdit &&
@@ -797,11 +984,12 @@ export function OnlineBillingPaymentsSection({
           nextMap[existingBill.customerPhone]
         ) {
           const prevCust = nextMap[existingBill.customerPhone];
-          const prevDueDelta =
-            existingBill.paymentStatus === 'To Be Paid' ||
-            existingBill.paymentMode === 'Credit / Pay Later'
-              ? existingBill.netPayable
-              : 0;
+          const prevDueDelta = computeUnpaidDue(
+            existingBill.paymentStatus,
+            existingBill.paymentMode,
+            existingBill.netPayable,
+            existingBill.paidAmount ?? 0
+          );
           const revertedRecord: CustomerCreditRecord = {
             ...prevCust,
             pointsBalance: Math.max(
@@ -831,10 +1019,12 @@ export function OnlineBillingPaymentsSection({
             billingMath.creditsRedeemed +
             billingMath.creditsEarned
         );
-        const dueAdjustment =
-          paymentStatus === 'To Be Paid' || paymentMode === 'Credit / Pay Later'
-            ? -billingMath.netPayable
-            : 0;
+        const dueAdjustment = -computeUnpaidDue(
+          effectiveStatus,
+          paymentMode,
+          billingMath.netPayable,
+          billPayload.paidAmount ?? 0
+        );
 
         const updatedCustomerRecord: CustomerCreditRecord = {
           phone: normalizedCustomerPhone,
@@ -843,7 +1033,7 @@ export function OnlineBillingPaymentsSection({
           storeCreditBalance: (targetExisting?.storeCreditBalance ?? 0) + dueAdjustment,
           totalBillsCount: (targetExisting?.totalBillsCount ?? 0) + 1,
           totalSpent: (targetExisting?.totalSpent ?? 0) + billingMath.netPayable,
-          lastBillNo: cleanBillNo,
+          lastBillNo: assignedBillNo,
           lastUpdated: billDateTime,
         };
 
@@ -869,18 +1059,18 @@ export function OnlineBillingPaymentsSection({
 
       const nextBills = [
         billWithTs,
-        ...recentBills.filter((row) => row.billNo !== cleanBillNo),
+        ...recentBills.filter((row) => row.billNo !== assignedBillNo),
       ];
       setRecentBills(nextBills);
       saveVaultSectionPatch({ bills: nextBills });
-      setBillNumber(cleanBillNo);
-      setEditingBillNo(cleanBillNo);
+      setBillNumber(assignedBillNo);
+      setEditingBillNo(assignedBillNo);
 
       // 4. Show success feedback ONLY after Firestore has confirmed the write
       const smsBody = hasValidPhone ? buildSmsMessageText() : null;
       setSavedFeedback({
-        billNo: firestoreWriteResult.billNo,
-        wasUpdated: firestoreWriteResult.updated,
+        billNo: assignedBillNo,
+        wasUpdated,
         savedToFirestore: true,
         phone: normalizedCustomerPhone,
         name: finalName,
@@ -894,6 +1084,8 @@ export function OnlineBillingPaymentsSection({
           smsAnchorRef.current?.click();
         }, 80);
       }
+
+      return assignedBillNo;
     } catch (error) {
       const diagnosed = formatFriendlyFirestoreBillError(error);
       setBillError(diagnosed.message);
@@ -903,9 +1095,338 @@ export function OnlineBillingPaymentsSection({
       if (diagnosed.needsOwnerAuth) {
         setShowOwnerCloudPanel(true);
       }
+      return null;
     } finally {
       savingBillLockRef.current = false;
       setIsSavingBill(false);
+    }
+  };
+
+  // Apply verified payment confirmation (from Razorpay Webhook/API or Admin Manual UTR) atomically in Firestore
+  const commitVerifiedPaymentToFirestore = async (params: {
+    billNo: string;
+    amount: number;
+    transactionId: string;
+    utr: string;
+    paymentDate?: string;
+    verificationSource: 'razorpay_webhook' | 'razorpay_api' | 'admin_manual';
+    gatewayProvider?: string;
+    gatewayOrderId?: string;
+  }) => {
+    const confirmed = await confirmBillPaymentInFirestore({
+      billNo: params.billNo,
+      amount: params.amount,
+      paymentMode,
+      transactionId: params.transactionId,
+      utr: params.utr,
+      paymentDate: params.paymentDate,
+      verificationSource: params.verificationSource,
+      gatewayProvider: params.gatewayProvider,
+      gatewayOrderId: params.gatewayOrderId,
+    });
+
+    setPaymentStatus(confirmed.paymentStatus);
+    setPaidAmount(confirmed.paidAmount);
+    setPaymentVerified(true);
+    setPaymentVerificationSource(params.verificationSource);
+    setPaymentTransactionId(confirmed.transactionId);
+    setPaymentUtr(confirmed.utr);
+    setPaymentDate(confirmed.paymentDate);
+    if (params.gatewayProvider) setPaymentGatewayProvider(params.gatewayProvider);
+    if (params.gatewayOrderId) setPaymentGatewayOrderId(params.gatewayOrderId);
+    setManualUtrInput('');
+    setManualPaidAmountInput('');
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(
+      confirmed.paymentStatus === 'PAID'
+        ? `PAYMENT SUCCESSFUL! Bill ${confirmed.billNo} verified & stored in Firebase (UTR: ${confirmed.utr}).`
+        : `Partial payment ₹${confirmed.paidAmount.toFixed(2)} verified & stored in Firebase (UTR: ${confirmed.utr}).`
+    );
+
+    // Mirror verified state in local list & vault
+    setRecentBills((prev) => {
+      const updated = prev.map((b) =>
+        b.billNo === confirmed.billNo
+          ? {
+              ...b,
+              paymentStatus: confirmed.paymentStatus,
+              paidAmount: confirmed.paidAmount,
+              paymentVerified: true,
+              paymentVerificationSource: params.verificationSource,
+              paymentTransactionId: confirmed.transactionId,
+              paymentUtr: confirmed.utr,
+              paymentDate: confirmed.paymentDate,
+              paymentGatewayProvider: params.gatewayProvider ?? b.paymentGatewayProvider,
+              paymentGatewayOrderId: params.gatewayOrderId ?? b.paymentGatewayOrderId,
+            }
+          : b
+      );
+      saveVaultSectionPatch({ bills: updated });
+      return updated;
+    });
+  };
+
+  // Generate dynamic Razorpay UPI QR when gateway credentials are configured on server
+  const handleCreateGatewayUpiQr = async () => {
+    if (!isAdmin || !shopBearerToken) {
+      setUpiVerifyError('Admin login is required to generate a verified gateway UPI QR.');
+      return;
+    }
+    if (billingMath.netPayable <= 0) {
+      setUpiVerifyError('Enter service rate(s) so the payable amount is greater than ₹0.');
+      return;
+    }
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(null);
+    setCreatingGatewayQr(true);
+
+    try {
+      let targetBillNo = editingBillNo;
+      if (!targetBillNo) {
+        targetBillNo = await persistBill(false);
+        if (!targetBillNo) return;
+      }
+
+      const res = await createGatewayUpiQr(shopBearerToken, {
+        billNo: targetBillNo,
+        amount: billingMath.netPayable,
+        customerName: customerName.trim() || 'Walk-in Customer',
+        customerPhone: normalizedCustomerPhone,
+      });
+
+      if (!res.gatewayConfigured) {
+        setUpiGatewayConfig((prev) => ({
+          gatewayConfigured: false,
+          webhookConfigured: prev?.webhookConfigured ?? false,
+          provider: 'none',
+          webhookPath: prev?.webhookPath ?? '/api/upi-payments/webhook/razorpay',
+        }));
+        setUpiVerifyNotice(
+          res.message ||
+            'No UPI payment gateway is configured. Bill remains PENDING until Admin verifies payment with UTR.'
+        );
+        return;
+      }
+
+      if (res.imageUrl && res.qrId) {
+        setGatewayQrImageUrl(res.imageUrl);
+        setGatewayQrId(res.qrId);
+        setPaymentGatewayOrderId(res.qrId);
+        setPaymentGatewayProvider('razorpay');
+        setUpiVerifyNotice(
+          `Verified Razorpay UPI QR generated for ${targetBillNo} (₹${billingMath.netPayable.toFixed(2)}). Waiting for confirmed payment callback...`
+        );
+      }
+    } catch (err) {
+      setUpiVerifyError(
+        err instanceof Error ? err.message : 'Unable to generate verified UPI QR code.'
+      );
+    } finally {
+      setCreatingGatewayQr(false);
+    }
+  };
+
+  // Check server-side verified payment status (from Razorpay Webhook or Razorpay API)
+  const handleCheckGatewayPaymentStatus = async (silent = false) => {
+    if (!isAdmin || !shopBearerToken || !editingBillNo) return;
+    if (confirmingGatewaySyncRef.current) return;
+    if (!silent) {
+      setCheckingGatewayStatus(true);
+      setUpiVerifyError(null);
+    }
+    try {
+      const statusRes = await checkUpiPaymentStatus(shopBearerToken, editingBillNo);
+      if (
+        statusRes.verified &&
+        statusRes.transactionId &&
+        statusRes.utr &&
+        (statusRes.paidAmount ?? 0) > 0
+      ) {
+        if (!paymentVerified || paymentStatus !== statusRes.paymentStatus) {
+          confirmingGatewaySyncRef.current = true;
+          try {
+            await commitVerifiedPaymentToFirestore({
+              billNo: editingBillNo,
+              amount: statusRes.paidAmount ?? billingMath.netPayable,
+              transactionId: statusRes.transactionId,
+              utr: statusRes.utr,
+              paymentDate: statusRes.paymentDate,
+              verificationSource: statusRes.verificationSource ?? 'razorpay_api',
+              gatewayProvider: statusRes.provider ?? 'razorpay',
+              gatewayOrderId: statusRes.gatewayOrderId || gatewayQrId,
+            });
+          } catch (err) {
+            if (!(err instanceof DuplicatePaymentError)) {
+              throw err;
+            }
+          } finally {
+            confirmingGatewaySyncRef.current = false;
+          }
+        }
+      } else if (!silent) {
+        setUpiVerifyNotice(
+          statusRes.gatewayConfigured
+            ? `Payment for ${editingBillNo} is still PENDING. It will turn PAID automatically once Razorpay confirms settlement.`
+            : `No UPI payment gateway is configured. Bill ${editingBillNo} remains PENDING until Admin verifies UTR below.`
+        );
+      }
+    } catch (err) {
+      if (!silent) {
+        setUpiVerifyError(
+          err instanceof Error ? err.message : 'Unable to check payment verification status.'
+        );
+      }
+    } finally {
+      if (!silent) setCheckingGatewayStatus(false);
+    }
+  };
+
+  // Automatic 5-second polling when a Razorpay Gateway QR is active and bill is still pending
+  useEffect(() => {
+    if (
+      !isAdmin ||
+      !shopBearerToken ||
+      !editingBillNo ||
+      !gatewayQrId ||
+      paymentVerified ||
+      paymentStatus === 'PAID' ||
+      paymentStatus === 'CANCELLED'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void handleCheckGatewayPaymentStatus(true);
+    }, 5000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, shopBearerToken, editingBillNo, gatewayQrId, paymentVerified, paymentStatus]);
+
+  // Admin Manual Verified Payment Confirmation (requires real UTR/Reference No — blocks duplicates)
+  const handleAdminManualVerifyPayment = async () => {
+    if (!isAdmin) {
+      setUpiVerifyError('Only Admin can manually verify and confirm payments.');
+      return;
+    }
+    if (!isFirebaseShopOwner) {
+      setShowOwnerCloudPanel(true);
+      setUpiVerifyError(
+        `Sign in as verified Shop Owner (${SHOP_OWNER_EMAIL}) first so payment confirmation is saved permanently in Firestore.`
+      );
+      return;
+    }
+    if (paymentStatus === 'PAID' && paymentVerified) {
+      setUpiVerifyError(`Bill ${billNumber} is already verified as PAID. Duplicate confirmation blocked.`);
+      return;
+    }
+    if (paymentStatus === 'CANCELLED') {
+      setUpiVerifyError('Cannot confirm payment on a CANCELLED bill.');
+      return;
+    }
+
+    const cleanUtr = manualUtrInput.trim();
+    const alnumUtr = cleanUtr.replace(/[^a-zA-Z0-9]/g, '');
+    if (alnumUtr.length < 6) {
+      setUpiVerifyError(
+        'Enter the verified UPI UTR / Bank Reference Number (at least 6 letters or digits) from your bank/UPI app before confirming.'
+      );
+      return;
+    }
+
+    const remainingDue = Math.max(0, billingMath.netPayable - paidAmount);
+    const parsedInputAmt = Number.parseFloat(manualPaidAmountInput);
+    const amountToConfirm =
+      !Number.isNaN(parsedInputAmt) && parsedInputAmt > 0
+        ? Math.round(parsedInputAmt * 100) / 100
+        : Math.round((remainingDue > 0 ? remainingDue : billingMath.netPayable) * 100) / 100;
+
+    if (amountToConfirm <= 0) {
+      setUpiVerifyError('Enter a valid received payment amount greater than ₹0.');
+      return;
+    }
+
+    setConfirmingManualPayment(true);
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(null);
+
+    try {
+      // Ensure bill is allocated & persisted with sequential AM-XXXX first
+      let targetBillNo = editingBillNo;
+      if (!targetBillNo) {
+        targetBillNo = await persistBill(false);
+        if (!targetBillNo) return;
+      }
+
+      const generatedTxnId = `MANUAL-${alnumUtr.toUpperCase()}`;
+
+      // Record on backend first (blocks duplicate UTR / already-paid bills server-side too)
+      let confirmedDate = getFormattedNow();
+      if (shopBearerToken) {
+        const srv = await submitAdminManualPaymentConfirmation(shopBearerToken, {
+          billNo: targetBillNo,
+          amount: amountToConfirm,
+          billTotal: billingMath.netPayable,
+          utr: cleanUtr,
+          transactionId: generatedTxnId,
+        });
+        confirmedDate = srv.payment.paymentDate || confirmedDate;
+      }
+
+      // Atomically commit immutable /bill_payments record + update /bills/{billNo} in Firestore
+      await commitVerifiedPaymentToFirestore({
+        billNo: targetBillNo,
+        amount: amountToConfirm,
+        transactionId: generatedTxnId,
+        utr: cleanUtr,
+        paymentDate: confirmedDate,
+        verificationSource: 'admin_manual',
+        gatewayProvider: 'manual',
+      });
+    } catch (err) {
+      if (err instanceof DuplicatePaymentError) {
+        setUpiVerifyError(err.message);
+      } else {
+        setUpiVerifyError(
+          err instanceof Error ? err.message : 'Unable to confirm payment right now.'
+        );
+      }
+    } finally {
+      setConfirmingManualPayment(false);
+    }
+  };
+
+  // Immediate Cash Payment Confirmation (Marks bill PAID immediately, hides UPI QR, records permanently)
+  const handleConfirmCashPayment = async () => {
+    if (paymentMode !== 'Cash at Counter') return;
+    if (paymentStatus === 'CANCELLED') {
+      setUpiVerifyError('Cannot confirm cash payment on a CANCELLED bill.');
+      return;
+    }
+    const nowLabel = getFormattedNow();
+    const cashAmt = Math.round(billingMath.netPayable * 100) / 100;
+    const cashTxnId = `CASH-${sanitizeBillDocId(billNumber || 'BILL')}-${Date.now().toString().slice(-4)}`;
+
+    setPaymentStatus('PAID');
+    setPaidAmount(cashAmt);
+    setPaymentVerified(true);
+    setPaymentVerificationSource('admin_manual');
+    setPaymentUtr('CASH-COUNTER');
+    setPaymentTransactionId(cashTxnId);
+    setPaymentDate(nowLabel);
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(
+      `Cash payment of ₹${cashAmt.toFixed(2)} confirmed. Bill marked PAID.`
+    );
+
+    if (isFirebaseShopOwner && billItems.length > 0) {
+      await persistBill(false, {
+        paymentStatus: 'PAID',
+        paidAmount: cashAmt,
+        paymentVerified: true,
+        paymentVerificationSource: 'admin_manual',
+        paymentTransactionId: cashTxnId,
+        paymentUtr: 'CASH-COUNTER',
+        paymentDate: nowLabel,
+      });
     }
   };
 
@@ -917,7 +1438,21 @@ export function OnlineBillingPaymentsSection({
     setCustomerName(saved.customerName === 'Walk-in Customer' ? '' : saved.customerName);
     setCustomerPhone(saved.customerPhone);
     setPaymentMode(saved.paymentMode);
-    setPaymentStatus(saved.paymentStatus);
+    setPaymentStatus(normalizePaymentStatus(saved.paymentStatus));
+    setPaidAmount(saved.paidAmount ?? 0);
+    setPaymentVerified(Boolean(saved.paymentVerified));
+    setPaymentVerificationSource(saved.paymentVerificationSource ?? 'none');
+    setPaymentTransactionId(saved.paymentTransactionId ?? '');
+    setPaymentUtr(saved.paymentUtr ?? '');
+    setPaymentDate(saved.paymentDate ?? '');
+    setPaymentGatewayOrderId(saved.paymentGatewayOrderId ?? '');
+    setPaymentGatewayProvider(saved.paymentGatewayProvider ?? '');
+    setGatewayQrImageUrl(null);
+    setGatewayQrId(saved.paymentGatewayOrderId ?? '');
+    setManualUtrInput('');
+    setManualPaidAmountInput('');
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(null);
     setDiscountAmount(saved.discountAmount);
     setGstRateInput(saved.gstRate && saved.gstRate > 0 ? String(saved.gstRate) : '0');
     setRedeemCreditsInput(saved.redeemCreditsInput);
@@ -1120,11 +1655,26 @@ export function OnlineBillingPaymentsSection({
 
   const handleStartNewBill = () => {
     setEditingBillNo(null);
-    setBillNumber(generateNewBillNumber());
+    setBillNumber(getNextLocalSequentialBillNo(recentBills));
     setBillDateTime(getFormattedNow());
     setCustomerUid('');
     setCustomerName('');
     setCustomerPhone('');
+    setPaymentStatus('PENDING');
+    setPaidAmount(0);
+    setPaymentVerified(false);
+    setPaymentVerificationSource('none');
+    setPaymentTransactionId('');
+    setPaymentUtr('');
+    setPaymentDate('');
+    setPaymentGatewayOrderId('');
+    setPaymentGatewayProvider('');
+    setGatewayQrImageUrl(null);
+    setGatewayQrId('');
+    setManualUtrInput('');
+    setManualPaidAmountInput('');
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(null);
     setDiscountAmount('');
     setGstRateInput('0');
     setRedeemCreditsInput('');
@@ -1150,11 +1700,26 @@ export function OnlineBillingPaymentsSection({
     notes: string;
   }) => {
     setEditingBillNo(null);
-    setBillNumber(generateNewBillNumber());
+    setBillNumber(getNextLocalSequentialBillNo(recentBills));
     setBillDateTime(getFormattedNow());
     setCustomerUid(item.customerUid);
     setCustomerName(item.customerName);
     setCustomerPhone(item.customerPhone);
+    setPaymentStatus('PENDING');
+    setPaidAmount(0);
+    setPaymentVerified(false);
+    setPaymentVerificationSource('none');
+    setPaymentTransactionId('');
+    setPaymentUtr('');
+    setPaymentDate('');
+    setPaymentGatewayOrderId('');
+    setPaymentGatewayProvider('');
+    setGatewayQrImageUrl(null);
+    setGatewayQrId('');
+    setManualUtrInput('');
+    setManualPaidAmountInput('');
+    setUpiVerifyError(null);
+    setUpiVerifyNotice(null);
     setBillNotes(item.notes);
     setBillItems([
       {
@@ -1174,7 +1739,7 @@ export function OnlineBillingPaymentsSection({
 
   const billPrintPayload: BillPrintPayload = useMemo(
     () => ({
-      billNumber: billNumber.trim() || 'AM-BILL',
+      billNumber: billNumber.trim() || 'AM-2901',
       billDateTime: billDateTime.trim() || getFormattedNow(),
       customerName: customerName.trim() || 'Walk-in Customer',
       customerPhone: normalizedCustomerPhone,
@@ -1194,7 +1759,13 @@ export function OnlineBillingPaymentsSection({
       upiId: STUDIO_UPI_ID,
       qrImageSrc: activeBillQrSrc,
       stampImageSrc: STUDIO_STAMP_IMAGE,
-      showQr: paymentMode.includes('UPI'),
+      logoImageSrc: STUDIO_LOGO_IMAGE,
+      showQr: paymentMode.includes('UPI') && !(paymentStatus === 'PAID' && paymentVerified),
+      paidAmount,
+      paymentVerified,
+      paymentTransactionId,
+      paymentUtr,
+      paymentDate,
     }),
     [
       activeBillQrSrc,
@@ -1205,8 +1776,13 @@ export function OnlineBillingPaymentsSection({
       billingMath,
       customerName,
       normalizedCustomerPhone,
+      paidAmount,
+      paymentDate,
       paymentMode,
       paymentStatus,
+      paymentTransactionId,
+      paymentUtr,
+      paymentVerified,
     ]
   );
 
@@ -1408,11 +1984,15 @@ export function OnlineBillingPaymentsSection({
 
   if (!isAdmin) return null;
 
+  const isUpiPaymentMode = paymentMode.includes('UPI');
+  const isCashPaymentMode = paymentMode === 'Cash at Counter';
+  const showBillUpiQr = isUpiPaymentMode && !(paymentStatus === 'PAID' && paymentVerified);
+
   return (
     <section
       id="billing"
       ref={billSectionRef}
-      className="relative flex flex-col overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-blue-50/50 via-[#F7F8FF] to-violet-50/40 py-2.5 sm:py-3 lg:h-[calc(100vh-134px)] lg:min-h-[600px] lg:overflow-hidden print:block print:h-auto print:min-h-0 print:overflow-visible print:border-none print:bg-white print:py-0"
+      className="relative flex flex-col overflow-hidden border-b border-indigo-200/70 bg-gradient-to-b from-blue-50/50 via-[#F7F8FF] to-violet-50/40 py-2 lg:h-[calc(100dvh-106px)] lg:min-h-[580px] lg:overflow-hidden print:block print:h-auto print:min-h-0 print:overflow-visible print:border-none print:bg-white print:py-0"
     >
       <div
         aria-hidden="true"
@@ -1423,27 +2003,27 @@ export function OnlineBillingPaymentsSection({
         className="pointer-events-none absolute bottom-16 -right-24 h-72 w-72 rounded-full bg-gradient-to-tr from-pink-400/15 via-violet-300/15 to-orange-300/10 blur-3xl print:hidden"
       />
 
-      <div className="relative mx-auto flex w-full max-w-[1400px] flex-1 min-h-0 flex-col px-4 sm:px-6 lg:px-8 print:block print:max-w-none print:px-0">
+      <div className="relative mx-auto flex w-full max-w-[1440px] flex-1 min-h-0 flex-col px-3 sm:px-5 lg:px-6 print:block print:max-w-none print:px-0">
         {/* Compact Single-Screen Admin Bill Header & Sub-Tab Switcher */}
-        <div className="shrink-0 space-y-2 print:hidden">
-          <div className="glass-apple flex flex-col justify-between gap-2.5 rounded-2xl border border-indigo-200/80 px-3.5 py-2.5 shadow-2xs xl:flex-row xl:items-center">
+        <div className="shrink-0 space-y-1.5 print:hidden">
+          <div className="glass-apple flex flex-col justify-between gap-2 rounded-2xl border border-indigo-200/80 px-3 py-1.5 shadow-2xs xl:flex-row xl:items-center">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 via-blue-600 to-cyan-500 text-white shadow-xs">
-                  <ReceiptText className="h-4 w-4" aria-hidden="true" />
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 via-blue-600 to-cyan-500 text-white shadow-xs">
+                  <ReceiptText className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
-                <div>
-                  <h2 className="font-display text-sm sm:text-base font-extrabold tracking-tight text-slate-950 leading-tight">
-                    Service Billing Counter &amp; Instant UPI Pay
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h2 className="font-display text-sm font-extrabold tracking-tight text-slate-950 leading-tight">
+                    Service Billing Counter
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Current Bill:{' '}
+                    Total:{' '}
                     <strong className="font-extrabold tabular-nums text-violet-700">
                       ₹<AnimatedCounter value={Math.round(billingMath.netPayable)} formatIndian />
                     </strong>
                     <span className="mx-1.5 text-slate-300">·</span>
                     <span>
-                      {adminManagedServices.filter((s) => s.enabled).length} Admin Services Active
+                      {adminManagedServices.filter((s) => s.enabled).length} Services
                     </span>
                   </p>
                 </div>
@@ -1662,73 +2242,106 @@ export function OnlineBillingPaymentsSection({
           )}
         </div>
 
-        {/* Two-Column POS Desk (Viewport-Fitted Single Screen) */}
+        {/* Two-Column Zero-Scroll Single-Screen POS Bill Desk */}
         <div
           className={
             activeBillSubTab === 'desk'
-              ? 'mt-2.5 grid flex-1 min-h-0 grid-cols-1 gap-4 lg:grid-cols-12 lg:overflow-hidden print:mt-0 print:block'
+              ? 'mt-2 grid flex-1 min-h-0 grid-cols-1 gap-3 lg:grid-cols-12 lg:overflow-hidden print:mt-0 print:block'
               : 'hidden print:block'
           }
         >
-          {/* Left: Editable Billing Form */}
-          <div className="glass-apple relative rounded-2xl p-4 pt-5 sm:p-5 sm:pt-6 shadow-[0_18px_40px_-20px_rgba(79,70,229,0.22)] lg:col-span-6 lg:h-full lg:overflow-y-auto print:hidden">
+          {/* LEFT COLUMN: Compact Zero-Scroll Billing Entry + Pinned Save/Payment Bar */}
+          <div className="glass-apple relative flex flex-col overflow-hidden rounded-2xl p-3 pt-4 shadow-[0_14px_34px_-18px_rgba(79,70,229,0.22)] lg:col-span-6 lg:h-full print:hidden">
             <div
-              className="absolute inset-x-0 top-0 h-1.5 rounded-t-2xl bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500"
+              className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500"
               aria-hidden="true"
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
-              <div>
-                <h3 className="font-display text-lg font-extrabold text-slate-950">
-                  {editingBillNo ? `Editing Bill ${editingBillNo}` : 'Billing Counter'}
+
+            {/* Top Compact Counter Header + Inline Customer Credit Chip */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h3 className="font-display text-sm font-extrabold text-slate-950 whitespace-nowrap">
+                  {editingBillNo ? `Editing ${editingBillNo}` : 'New Bill Entry'}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  All bill fields and line items can be edited &amp; saved anytime
-                </p>
+                {matchedCustomer ? (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold tabular-nums text-emerald-800 whitespace-nowrap">
+                    <Award className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+                    <span>
+                      {matchedCustomer.pointsBalance} pts · {matchedCustomer.totalBillsCount} bills
+                    </span>
+                  </span>
+                ) : null}
+                {registeredCustomers.length > 0 && (
+                  <select
+                    id="registered-customer-select"
+                    aria-label="Link Registered Customer"
+                    value={customerUid}
+                    onChange={(e) => {
+                      const nextUid = e.target.value;
+                      setCustomerUid(nextUid);
+                      const found = registeredCustomers.find((c) => c.uid === nextUid);
+                      if (found) {
+                        setCustomerName(found.name);
+                        setCustomerPhone(found.phone);
+                      }
+                    }}
+                    className="h-7 max-w-[175px] rounded-lg border border-slate-200 bg-white px-2 text-[11px] text-slate-700 focus:border-blue-700 focus:outline-none"
+                  >
+                    <option value="">Walk-in / Link Customer</option>
+                    {registeredCustomers.map((c) => (
+                      <option key={c.uid} value={c.uid}>
+                        {c.name} · {c.phone}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-              <div className="flex items-center gap-2">
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 {editingBillNo && (
                   <button
                     type="button"
                     onClick={handleStartNewBill}
-                    className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <X className="h-3 w-3" aria-hidden="true" />
                     <span>Exit Edit</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleStartNewBill}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/60"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-700 shadow-2xs transition-colors hover:border-blue-300 hover:bg-blue-50/60 whitespace-nowrap"
                 >
-                  <FilePlus2 className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                  <FilePlus2 className="h-3 w-3 text-blue-600" aria-hidden="true" />
                   <span>New Bill</span>
                 </button>
               </div>
             </div>
 
+            {/* Compact Error / Saved Banner (when active) */}
             {billError && (
               <div
                 role="alert"
-                className="mt-4 space-y-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                className="shrink-0 mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-800"
               >
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{billError}</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{billError}</span>
                 </div>
                 {duplicateConflictBillNo && (
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
-                        setBillNumber(generateNewBillNumber());
+                        setEditingBillNo(null);
+                        setBillNumber(getNextLocalSequentialBillNo(recentBills));
                         setBillError(null);
                         setDuplicateConflictBillNo(null);
                       }}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-slate-900 px-3 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
+                      className="rounded bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-slate-800 whitespace-nowrap"
                     >
-                      <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Generate Next Bill Number</span>
+                      Use Next No
                     </button>
                     {recentBills.some((b) => b.billNo === duplicateConflictBillNo) && (
                       <button
@@ -1739,10 +2352,9 @@ export function OnlineBillingPaymentsSection({
                           );
                           if (found) handleLoadBillForEdit(found);
                         }}
-                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1 text-[11px] font-bold text-red-900 hover:bg-red-100/60"
+                        className="rounded border border-red-300 bg-white px-2 py-0.5 text-[10px] font-bold text-red-900 whitespace-nowrap"
                       >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Edit Existing {duplicateConflictBillNo}</span>
+                        Edit {duplicateConflictBillNo}
                       </button>
                     )}
                   </div>
@@ -1750,130 +2362,99 @@ export function OnlineBillingPaymentsSection({
               </div>
             )}
 
-            {/* Counter-Only Customer Credits Lookup */}
-            <div className="mt-4 rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-blue-50/90 via-indigo-50/70 to-cyan-50/70 p-3.5 sm:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Award className="h-4 w-4 text-blue-700" aria-hidden="true" />
-                  <span className="text-xs font-bold text-slate-900">
-                    Counter Credit Lookup
+            {savedFeedback && (
+              <div
+                role="status"
+                className="shrink-0 mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-950"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                  <span className="truncate">
+                    Bill {savedFeedback.billNo}{' '}
+                    {savedFeedback.wasUpdated ? 'Updated' : 'Saved Permanently in Firestore'}
+                    {savedFeedback.updatedPoints !== null &&
+                      ` · ${savedFeedback.updatedPoints} pts`}
                   </span>
                 </div>
-                {matchedCustomer ? (
-                  <span className="text-xs font-bold tabular-nums text-emerald-800">
-                    {matchedCustomer.pointsBalance} Credits Available
-                  </span>
-                ) : (
-                  <span className="text-xs text-slate-600">
-                    Enter 10-digit mobile for credit points
-                  </span>
-                )}
-              </div>
-
-              {matchedCustomer && (
-                <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-blue-200/70 pt-2.5 text-xs">
-                  <div>
-                    <span className="text-slate-500">Loyalty Credits</span>
-                    <p className="font-bold tabular-nums text-blue-900">
-                      {matchedCustomer.pointsBalance} pts
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">Total Bills</span>
-                    <p className="font-bold tabular-nums text-slate-900">
-                      {matchedCustomer.totalBillsCount}
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">Account Balance</span>
-                    <p
-                      className={`font-bold tabular-nums ${
-                        matchedCustomer.storeCreditBalance < 0
-                          ? 'text-rose-700'
-                          : 'text-emerald-700'
-                      }`}
+                {savedFeedback.smsBody && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                      href={`sms:+91${savedFeedback.phone}?body=${encodeURIComponent(
+                        savedFeedback.smsBody
+                      )}`}
+                      className="inline-flex items-center gap-1 rounded bg-blue-700 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-blue-800 whitespace-nowrap"
                     >
-                      ₹{matchedCustomer.storeCreditBalance.toFixed(2)}
-                    </p>
+                      <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                      <span>Send SMS</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleCopySms(savedFeedback.smsBody!)}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-900 whitespace-nowrap"
+                    >
+                      {copiedSms ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                          <span>Copy SMS</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                </div>
-              )}
-            </div>
-
-            {/* Registered Customer Account Link (Optional) */}
-            {registeredCustomers.length > 0 && (
-              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <label
-                  htmlFor="registered-customer-select"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
-                >
-                  <UserCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                  <span>Link Registered Customer (Optional)</span>
-                </label>
-                <select
-                  id="registered-customer-select"
-                  value={customerUid}
-                  onChange={(e) => {
-                    const nextUid = e.target.value;
-                    setCustomerUid(nextUid);
-                    const found = registeredCustomers.find((c) => c.uid === nextUid);
-                    if (found) {
-                      setCustomerName(found.name);
-                      setCustomerPhone(found.phone);
-                    }
-                  }}
-                  className="mt-1.5 block min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
-                >
-                  <option value="">Walk-in Customer (No Linked Account)</option>
-                  {registeredCustomers.map((c) => (
-                    <option key={c.uid} value={c.uid}>
-                      {c.name} · {c.phone}
-                    </option>
-                  ))}
-                </select>
+                )}
               </div>
             )}
 
-            {/* Editable Bill Metadata & Customer Fields */}
-            <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            {/* Compact 2x3 Bill Metadata, Customer & Payment Grid */}
+            <div className="shrink-0 mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
               <div>
-                <label
-                  htmlFor="bill-number-input"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Bill Number
-                </label>
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="bill-number-input"
+                    className="text-[11px] font-semibold text-slate-700"
+                  >
+                    Bill No
+                  </label>
+                  <span className="text-[9px] font-bold text-indigo-700">
+                    {editingBillNo ? 'Locked' : 'Auto'}
+                  </span>
+                </div>
                 <input
                   id="bill-number-input"
                   type="text"
                   value={billNumber}
-                  onChange={(e) => setBillNumber(e.target.value)}
-                  className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  readOnly
+                  title="Sequential bill number assigned automatically from Firebase counter"
+                  className="mt-0.5 block h-8 w-full cursor-default rounded-lg border border-indigo-200 bg-indigo-50/50 px-2.5 font-mono text-xs font-bold tabular-nums text-indigo-950 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="bill-date-input"
-                  className="block text-xs font-semibold text-slate-700"
+                  className="block text-[11px] font-semibold text-slate-700"
                 >
-                  Bill Date &amp; Time
+                  Date &amp; Time
                 </label>
                 <input
                   id="bill-date-input"
                   type="text"
                   value={billDateTime}
                   onChange={(e) => setBillDateTime(e.target.value)}
-                  className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  className="mt-0.5 block h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="bill-customer-phone"
-                  className="block text-xs font-semibold text-slate-700"
+                  className="block text-[11px] font-semibold text-slate-700"
                 >
-                  Customer Mobile (10 digits)
+                  Mobile (10-digit)
                 </label>
                 <input
                   id="bill-customer-phone"
@@ -1881,15 +2462,15 @@ export function OnlineBillingPaymentsSection({
                   inputMode="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="e.g., 9876543210"
-                  className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  placeholder="9876543210"
+                  className="mt-0.5 block h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="bill-customer-name"
-                  className="block text-xs font-semibold text-slate-700"
+                  className="block text-[11px] font-semibold text-slate-700"
                 >
                   Customer Name
                 </label>
@@ -1899,22 +2480,30 @@ export function OnlineBillingPaymentsSection({
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="e.g., Karthik S"
-                  className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  className="mt-0.5 block h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="bill-payment-mode"
-                  className="block text-xs font-semibold text-slate-700"
+                  className="block text-[11px] font-semibold text-slate-700"
                 >
-                  Payment Method
+                  Payment Mode
                 </label>
                 <select
                   id="bill-payment-mode"
                   value={paymentMode}
-                  onChange={(e) => setPaymentMode(e.target.value)}
-                  className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setPaymentMode(nextMode);
+                    setUpiVerifyError(null);
+                    setUpiVerifyNotice(null);
+                    if (nextMode.includes('UPI') && paymentStatus === 'PAID' && !paymentVerified) {
+                      setPaymentStatus('PENDING');
+                    }
+                  }}
+                  className="mt-0.5 block h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium text-slate-900 focus:border-blue-700 focus:outline-none"
                 >
                   {PAYMENT_MODES.map((mode) => (
                     <option key={mode} value={mode}>
@@ -1927,43 +2516,69 @@ export function OnlineBillingPaymentsSection({
               <div>
                 <label
                   htmlFor="bill-payment-status"
-                  className="block text-xs font-semibold text-slate-700"
+                  className="block text-[11px] font-semibold text-slate-700"
                 >
                   Payment Status
                 </label>
                 <select
                   id="bill-payment-status"
                   value={paymentStatus}
-                  onChange={(e) => setPaymentStatus(e.target.value)}
-                  className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  onChange={(e) => {
+                    const next = normalizePaymentStatus(e.target.value);
+                    if (next === 'PAID' && paymentMode.includes('UPI') && !paymentVerified) {
+                      setUpiVerifyError(
+                        'UPI bills remain PENDING until verified via Razorpay webhook or Admin UTR below.'
+                      );
+                      setPaymentStatus('PENDING');
+                      return;
+                    }
+                    setUpiVerifyError(null);
+                    setPaymentStatus(next);
+                    if (next === 'PAID' && paymentMode === 'Cash at Counter') {
+                      const nowLabel = getFormattedNow();
+                      setPaidAmount(Math.round(billingMath.netPayable * 100) / 100);
+                      setPaymentVerified(true);
+                      setPaymentVerificationSource('admin_manual');
+                      setPaymentUtr('CASH-COUNTER');
+                      setPaymentTransactionId(`CASH-${sanitizeBillDocId(billNumber || 'BILL')}`);
+                      setPaymentDate(nowLabel);
+                    } else if (next === 'PENDING' || next === 'CANCELLED') {
+                      setPaymentVerified(false);
+                      setPaidAmount(0);
+                    }
+                  }}
+                  className="mt-0.5 block h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-bold text-slate-900 focus:border-blue-700 focus:outline-none"
                 >
-                  {PAYMENT_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
+                  {BILL_PAYMENT_STATUSES.map((status) => (
+                    <option
+                      key={status}
+                      value={status}
+                      disabled={
+                        status === 'PAID' && paymentMode.includes('UPI') && !paymentVerified
+                      }
+                    >
+                      {status === 'PAID' && paymentMode.includes('UPI') && !paymentVerified
+                        ? 'PAID (Verify UPI)'
+                        : status}
                     </option>
                   ))}
                 </select>
               </div>
             </div>
 
-            {/* Click-and-Type Searchable Service Selector */}
-            <div ref={servicePickerRef} className="relative mt-5 border-t border-slate-200 pt-4">
-              <label
-                htmlFor="add-service-combobox"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Select or Type Customer Service
-              </label>
-              <div className="mt-1.5 flex gap-2">
+            {/* Compact Searchable Service Combobox */}
+            <div ref={servicePickerRef} className="shrink-0 relative mt-2 border-t border-slate-200 pt-2">
+              <div className="flex gap-1.5">
                 <div className="relative min-w-0 flex-1">
                   <Search
-                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
                     aria-hidden="true"
                   />
                   <input
                     id="add-service-combobox"
                     type="text"
                     role="combobox"
+                    aria-label="Select or type customer service"
                     aria-expanded={servicePickerOpen}
                     aria-autocomplete="list"
                     aria-controls="billing-service-listbox"
@@ -2012,10 +2627,10 @@ export function OnlineBillingPaymentsSection({
                         setServicePickerOpen(false);
                       }
                     }}
-                    placeholder="Click to choose or type service (e.g. PAN, Aadhaar, Patta, Xerox, EB...)"
-                    className="block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-14 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                    placeholder="Add service (PAN, Aadhaar, Patta, Xerox, EB...)"
+                    className="block h-8 w-full rounded-lg border border-slate-300 bg-white py-1 pr-12 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                   />
-                  <div className="absolute inset-y-0 right-1.5 flex items-center gap-0.5">
+                  <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
                     {serviceSearchQuery && (
                       <button
                         type="button"
@@ -2024,19 +2639,19 @@ export function OnlineBillingPaymentsSection({
                           setServicePickerOpen(true);
                         }}
                         aria-label="Clear service search"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                       >
-                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <X className="h-3 w-3" aria-hidden="true" />
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => setServicePickerOpen((prev) => !prev)}
                       aria-label="Toggle service list"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                     >
                       <ChevronDown
-                        className={`h-4 w-4 transition-transform ${
+                        className={`h-3.5 w-3.5 transition-transform ${
                           servicePickerOpen ? 'rotate-180' : ''
                         }`}
                         aria-hidden="true"
@@ -2056,9 +2671,9 @@ export function OnlineBillingPaymentsSection({
                       setServicePickerOpen(true);
                     }
                   }}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
                 >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Add</span>
                 </button>
               </div>
@@ -2067,7 +2682,7 @@ export function OnlineBillingPaymentsSection({
                 <div
                   id="billing-service-listbox"
                   role="listbox"
-                  className="absolute right-0 left-0 z-30 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-indigo-200 bg-white shadow-xl ring-1 ring-slate-900/5"
+                  className="absolute right-0 left-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-indigo-200 bg-white shadow-xl ring-1 ring-slate-900/5"
                 >
                   {serviceSearchQuery.trim() &&
                     !filteredServiceOptions.some(
@@ -2082,7 +2697,7 @@ export function OnlineBillingPaymentsSection({
                           setServiceSearchQuery('');
                           setServicePickerOpen(false);
                         }}
-                        className="flex w-full items-center justify-between gap-2 border-b border-indigo-100 bg-blue-50/70 px-3.5 py-2.5 text-left text-xs font-semibold text-blue-900 hover:bg-blue-100/80"
+                        className="flex w-full items-center justify-between gap-2 border-b border-indigo-100 bg-blue-50/70 px-3 py-2 text-left text-xs font-semibold text-blue-900 hover:bg-blue-100/80"
                       >
                         <span className="truncate">
                           Add custom service: &ldquo;{serviceSearchQuery.trim()}&rdquo;
@@ -2092,8 +2707,8 @@ export function OnlineBillingPaymentsSection({
                     )}
 
                   {filteredServiceOptions.length === 0 ? (
-                    <p className="px-3.5 py-3 text-xs text-slate-500">
-                      No matching preset service. Click above or press Enter to add it directly.
+                    <p className="px-3 py-2.5 text-xs text-slate-500">
+                      No matching preset service. Press Enter to add directly.
                     </p>
                   ) : (
                     filteredServiceOptions.map((option, idx) => {
@@ -2103,7 +2718,7 @@ export function OnlineBillingPaymentsSection({
                       return (
                         <div key={`${option.group}-${option.name}`}>
                           {showGroupHeader && (
-                            <div className="sticky top-0 border-y border-slate-100 bg-slate-50/95 px-3.5 py-1 text-[11px] font-bold text-slate-600 backdrop-blur-xs">
+                            <div className="sticky top-0 border-y border-slate-100 bg-slate-50/95 px-3 py-1 text-[10px] font-bold text-slate-600">
                               {option.group}
                             </div>
                           )}
@@ -2118,7 +2733,7 @@ export function OnlineBillingPaymentsSection({
                               setServiceSearchQuery('');
                               setServicePickerOpen(false);
                             }}
-                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition-colors ${
+                            className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
                               isHighlighted
                                 ? 'bg-indigo-50 font-semibold text-indigo-950'
                                 : 'text-slate-800 hover:bg-slate-50'
@@ -2147,11 +2762,11 @@ export function OnlineBillingPaymentsSection({
               )}
             </div>
 
-            {/* Inline Editable Line Items (Click & Type Service Autocomplete on Every Row) */}
-            <div className="mt-4 space-y-2">
+            {/* Flexible Line Items List (Zero scroll for 1–4 items, smooth internal scroll only when >4 items) */}
+            <div className="mt-2 flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
               {billItems.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
-                  No services added yet. Click above to search or type any customer service.
+                <p className="rounded-lg border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500">
+                  No services added yet. Search or type a service above.
                 </p>
               ) : (
                 billItems.map((row) => {
@@ -2164,18 +2779,15 @@ export function OnlineBillingPaymentsSection({
                             ? `${opt.name} ${opt.group}`.toLowerCase().includes(rowQuery)
                             : true
                         )
-                        .slice(0, 12)
+                        .slice(0, 10)
                     : [];
 
                   return (
                     <div
                       key={row.id}
-                      className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:flex-row sm:items-center"
+                      className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/90 px-2 py-1.5"
                     >
-                      <div
-                        data-row-service-picker="true"
-                        className="relative min-w-0 flex-1"
-                      >
+                      <div data-row-service-picker="true" className="relative min-w-0 flex-1">
                         <input
                           type="text"
                           value={row.name}
@@ -2190,12 +2802,12 @@ export function OnlineBillingPaymentsSection({
                               setActiveRowPickerId(null);
                             }
                           }}
-                          placeholder="Click & type service name..."
+                          placeholder="Service name..."
                           aria-label="Edit service name"
-                          className="min-h-[36px] w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-700 focus:outline-none"
+                          className="h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-900 focus:border-blue-700 focus:outline-none"
                         />
                         {isRowOpen && rowSuggestions.length > 0 && (
-                          <div className="absolute right-0 left-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-indigo-200 bg-white shadow-lg ring-1 ring-slate-900/5">
+                          <div className="absolute right-0 left-0 z-30 mt-1 max-h-40 overflow-y-auto rounded-lg border border-indigo-200 bg-white shadow-lg ring-1 ring-slate-900/5">
                             {rowSuggestions.map((opt) => (
                               <button
                                 key={`${row.id}-${opt.group}-${opt.name}`}
@@ -2208,170 +2820,324 @@ export function OnlineBillingPaymentsSection({
                                   }
                                   setActiveRowPickerId(null);
                                 }}
-                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-800 hover:bg-indigo-50 hover:text-indigo-950"
+                                className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs text-slate-800 hover:bg-indigo-50"
                               >
                                 <span className="truncate font-medium">{opt.name}</span>
-                                <span className="flex shrink-0 items-center gap-1.5">
+                                <span className="flex shrink-0 items-center gap-1">
                                   {typeof opt.price === 'number' && opt.price > 0 && (
-                                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-800">
+                                    <span className="rounded bg-emerald-50 px-1 py-0.5 text-[10px] font-bold tabular-nums text-emerald-800">
                                       ₹{opt.price}
                                     </span>
                                   )}
-                                  <span className="text-[10px] text-slate-400">
-                                    {opt.group}
-                                  </span>
+                                  <span className="text-[10px] text-slate-400">{opt.group}</span>
                                 </span>
                               </button>
                             ))}
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center justify-between gap-2 sm:justify-end shrink-0">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min={1}
-                            value={row.qty}
-                            onChange={(e) => handleUpdateQty(row.id, e.target.value)}
-                            aria-label={`Quantity for ${row.name}`}
-                            className="min-h-[36px] w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
-                          />
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            value={row.rate}
-                            onChange={(e) => handleUpdateRate(row.id, e.target.value)}
-                            placeholder="₹ Rate"
-                            aria-label={`Rate in Rupees for ${row.name}`}
-                            className="min-h-[36px] w-24 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-right text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(row.id)}
-                          aria-label={`Remove ${row.name}`}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        value={row.qty}
+                        onChange={(e) => handleUpdateQty(row.id, e.target.value)}
+                        aria-label={`Quantity for ${row.name}`}
+                        className="h-7 w-13 rounded-md border border-slate-300 bg-white px-1.5 text-center text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={row.rate}
+                        onChange={(e) => handleUpdateRate(row.id, e.target.value)}
+                        placeholder="₹ Rate"
+                        aria-label={`Rate in Rupees for ${row.name}`}
+                        className="h-7 w-20 rounded-md border border-slate-300 bg-white px-2 text-right text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(row.id)}
+                        aria-label={`Remove ${row.name}`}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                     </div>
                   );
                 })
               )}
             </div>
 
-            {/* Discount, Optional GST %, & External Credit Redemption */}
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label
-                  htmlFor="bill-discount"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Discount (₹)
-                </label>
-                <input
-                  id="bill-discount"
-                  type="text"
-                  inputMode="decimal"
-                  value={discountAmount}
-                  onChange={(e) => {
-                    if (
-                      e.target.value === '' ||
-                      /^\d*(\.\d{0,2})?$/.test(e.target.value)
-                    ) {
-                      setDiscountAmount(e.target.value);
-                    }
-                  }}
-                  placeholder="0.00"
-                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
-                />
+            {/* Pinned Compact Bottom Controls: Discount/GST/Credits/Notes + Payment Verification + Save */}
+            <div className="shrink-0 mt-2 space-y-2 border-t border-slate-200 pt-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div>
+                  <label htmlFor="bill-discount" className="block text-[10px] font-semibold text-slate-600">
+                    Discount (₹)
+                  </label>
+                  <input
+                    id="bill-discount"
+                    type="text"
+                    inputMode="decimal"
+                    value={discountAmount}
+                    onChange={(e) => {
+                      if (e.target.value === '' || /^\d*(\.\d{0,2})?$/.test(e.target.value)) {
+                        setDiscountAmount(e.target.value);
+                      }
+                    }}
+                    placeholder="0"
+                    className="mt-0.5 block h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bill-gst-rate" className="block text-[10px] font-semibold text-slate-600">
+                    GST (%)
+                  </label>
+                  <input
+                    id="bill-gst-rate"
+                    type="text"
+                    inputMode="decimal"
+                    value={gstRateInput}
+                    onChange={(e) => {
+                      if (
+                        e.target.value === '' ||
+                        /^\d{0,2}(\.\d{0,2})?$/.test(e.target.value) ||
+                        e.target.value === '100'
+                      ) {
+                        setGstRateInput(e.target.value);
+                      }
+                    }}
+                    placeholder="0"
+                    className="mt-0.5 block h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bill-redeem-credits" className="block text-[10px] font-semibold text-slate-600">
+                    Credits ({billingMath.availableCredits}p)
+                  </label>
+                  <input
+                    id="bill-redeem-credits"
+                    type="number"
+                    min={0}
+                    max={billingMath.availableCredits}
+                    value={redeemCreditsInput}
+                    onChange={(e) => setRedeemCreditsInput(e.target.value)}
+                    placeholder="0"
+                    disabled={billingMath.availableCredits === 0}
+                    className="mt-0.5 block h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-xs tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bill-notes" className="block text-[10px] font-semibold text-slate-600">
+                    Ref / Remarks
+                  </label>
+                  <input
+                    id="bill-notes"
+                    type="text"
+                    value={billNotes}
+                    onChange={(e) => setBillNotes(e.target.value)}
+                    placeholder="App ID / Consumer No"
+                    className="mt-0.5 block h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="bill-gst-rate"
-                  className="block text-xs font-semibold text-slate-700"
+              {/* Contextual Payment Verification / Confirmation Panel (UPI QR hidden for Cash & other non-UPI modes) */}
+              {paymentStatus === 'PAID' && paymentVerified ? (
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-500 bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 px-3 py-2 text-white shadow-sm"
                 >
-                  GST (%)
-                </label>
-                <input
-                  id="bill-gst-rate"
-                  type="text"
-                  inputMode="decimal"
-                  value={gstRateInput}
-                  onChange={(e) => {
-                    if (
-                      e.target.value === '' ||
-                      /^\d{0,2}(\.\d{0,2})?$/.test(e.target.value) ||
-                      e.target.value === '100'
-                    ) {
-                      setGstRateInput(e.target.value);
-                    }
-                  }}
-                  placeholder="0"
-                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
-                />
-              </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-white" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="font-display text-xs sm:text-sm font-extrabold tracking-wide uppercase">
+                        PAYMENT SUCCESSFUL
+                      </p>
+                      <p className="truncate text-[10px] text-emerald-50">
+                        {paymentMode}
+                        {paymentUtr ? ` · Ref: ${paymentUtr}` : ''}
+                        {paymentDate ? ` · ${paymentDate}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="font-display text-base font-extrabold tabular-nums">
+                    ₹{(paidAmount > 0 ? paidAmount : billingMath.netPayable).toFixed(2)}
+                  </span>
+                </div>
+              ) : isCashPaymentMode ? (
+                /* Cash at Counter: Instant Cash PAID Confirmation (No UPI QR shown) */
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-950">
+                      Cash Payment · Status: {paymentStatus}
+                    </p>
+                    <p className="text-[10px] text-emerald-800">
+                      UPI QR hidden for Cash. Confirm cash receipt to immediately mark PAID.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSavingBill || paymentStatus === 'CANCELLED'}
+                    onClick={() => void handleConfirmCashPayment()}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Confirm Cash → Mark PAID</span>
+                  </button>
+                </div>
+              ) : isUpiPaymentMode ? (
+                /* UPI Mode: Show UPI QR + Gateway Webhook / Admin UTR Verification */
+                <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img
+                        src={activeBillQrSrc}
+                        alt="UPI QR code for Abimanyu M"
+                        referrerPolicy="no-referrer"
+                        className="h-10 w-10 shrink-0 rounded-md border border-blue-200 bg-white object-contain p-0.5"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-bold text-slate-900 truncate">
+                            {STUDIO_UPI_ID}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyNumber(STUDIO_UPI_ID)}
+                            className="inline-flex items-center gap-0.5 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                          >
+                            {copiedPhone === STUDIO_UPI_ID ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-blue-900">
+                          {upiGatewayConfig?.gatewayConfigured
+                            ? 'Razorpay Gateway active · Auto-marks PAID on webhook'
+                            : 'Stays PENDING until verified via gateway or Admin UTR'}
+                        </p>
+                      </div>
+                    </div>
 
-              <div>
-                <label
-                  htmlFor="bill-redeem-credits"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Redeem Credits (Avail: {billingMath.availableCredits} pts)
-                </label>
-                <input
-                  id="bill-redeem-credits"
-                  type="number"
-                  min={0}
-                  max={billingMath.availableCredits}
-                  value={redeemCreditsInput}
-                  onChange={(e) => setRedeemCreditsInput(e.target.value)}
-                  placeholder="0"
-                  disabled={billingMath.availableCredits === 0}
-                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-blue-700 focus:outline-none"
-                />
-              </div>
-            </div>
+                    {isAdmin && upiGatewayConfig?.gatewayConfigured && paymentStatus !== 'CANCELLED' && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={creatingGatewayQr || billingMath.netPayable <= 0}
+                          onClick={() => void handleCreateGatewayUpiQr()}
+                          className="inline-flex h-7 items-center gap-1 rounded-md bg-indigo-700 px-2 text-[10px] font-bold text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <QrCode className="h-3 w-3" aria-hidden="true" />
+                          <span>{creatingGatewayQr ? 'Generating...' : 'Razorpay QR'}</span>
+                        </button>
+                        {editingBillNo && (
+                          <button
+                            type="button"
+                            disabled={checkingGatewayStatus}
+                            onClick={() => void handleCheckGatewayPaymentStatus(false)}
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-indigo-300 bg-white px-2 text-[10px] font-bold text-indigo-800 hover:bg-indigo-50 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            <span>{checkingGatewayStatus ? '...' : 'Verify'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-            <div className="mt-3">
-              <label
-                htmlFor="bill-notes"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Consumer No. / Application ID / Remarks (Optional)
-              </label>
-              <input
-                id="bill-notes"
-                type="text"
-                value={billNotes}
-                onChange={(e) => setBillNotes(e.target.value)}
-                placeholder="e.g., TNEB Service No or Application ID"
-                className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
-              />
-            </div>
+                  {isAdmin && paymentStatus !== 'CANCELLED' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        id="admin-manual-utr"
+                        type="text"
+                        aria-label="Verified UPI UTR or Reference Number"
+                        value={manualUtrInput}
+                        onChange={(e) => setManualUtrInput(e.target.value)}
+                        placeholder="Enter verified UPI UTR / Ref No"
+                        className="h-7 min-w-[140px] flex-1 rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
+                      />
+                      <input
+                        id="admin-manual-amount"
+                        type="number"
+                        min={1}
+                        step="0.01"
+                        aria-label="Paid Amount in Rupees"
+                        value={manualPaidAmountInput}
+                        onChange={(e) => setManualPaidAmountInput(e.target.value)}
+                        placeholder={
+                          billingMath.netPayable > 0
+                            ? `₹${Math.max(0, billingMath.netPayable - paidAmount).toFixed(0)}`
+                            : '₹ Amt'
+                        }
+                        className="h-7 w-20 rounded-md border border-slate-300 bg-white px-2 text-[11px] tabular-nums text-slate-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={confirmingManualPayment || billingMath.netPayable <= 0}
+                        onClick={() => void handleAdminManualVerifyPayment()}
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-emerald-700 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        <span>{confirmingManualPayment ? 'Verifying...' : 'Confirm UPI Paid'}</span>
+                      </button>
+                    </div>
+                  )}
 
-            {/* Save Bill + Save & Send SMS Controls */}
-            <div className="mt-5 border-t border-slate-200 pt-4">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={autoTriggerSms}
-                  onChange={(e) => setAutoTriggerSms(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                />
-                <span>Open SMS app automatically when using Save &amp; Send SMS</span>
-              </label>
+                  {upiVerifyError && (
+                    <p role="alert" className="text-[10px] font-semibold text-rose-700">
+                      {upiVerifyError}
+                    </p>
+                  )}
+                  {upiVerifyNotice && (
+                    <p role="status" className="text-[10px] font-semibold text-emerald-800">
+                      {upiVerifyNotice}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                /* Bank Transfer or Credit / Pay Later: NO UPI QR shown */
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold text-slate-800">
+                      {paymentMode} · Status: {paymentStatus} (UPI QR hidden)
+                    </p>
+                    {isAdmin && paymentMode.includes('Bank Transfer') && paymentStatus !== 'CANCELLED' && (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          aria-label="Bank Reference or UTR Number"
+                          value={manualUtrInput}
+                          onChange={(e) => setManualUtrInput(e.target.value)}
+                          placeholder="Bank Ref / UTR"
+                          className="h-7 w-36 rounded-md border border-slate-300 bg-white px-2 font-mono text-[11px] text-slate-900 focus:border-emerald-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={confirmingManualPayment || billingMath.netPayable <= 0}
+                          onClick={() => void handleAdminManualVerifyPayment()}
+                          className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-700 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          <span>Confirm Paid</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {upiVerifyError && (
+                    <p role="alert" className="text-[10px] font-semibold text-rose-700">
+                      {upiVerifyError}
+                    </p>
+                  )}
+                </div>
+              )}
 
-              <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
+              {/* Always-Visible Primary Save Controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
                   disabled={isSavingBill}
                   onClick={() => void persistBill(false)}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:-translate-y-0.5 hover:brightness-110 disabled:opacity-60 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
                 >
-                  <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <Save className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
                     {isSavingBill
                       ? 'Saving...'
@@ -2385,216 +3151,45 @@ export function OnlineBillingPaymentsSection({
                   type="button"
                   disabled={isSavingBill}
                   onClick={() => void persistBill(true)}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-blue-600/20 transition-all hover:-translate-y-0.5 hover:brightness-110 disabled:opacity-60 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                  className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
                 >
-                  <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{isSavingBill ? 'Saving...' : 'Save & Send SMS'}</span>
                 </button>
-              </div>
 
-              <a
-                ref={smsAnchorRef}
-                href={smsHref ?? '#'}
-                className="hidden"
-                aria-hidden="true"
-              >
-                Send SMS
-              </a>
-            </div>
-
-            {/* Saved Confirmation + SMS Preview */}
-            {savedFeedback && (
-              <div
-                role="status"
-                className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950"
-              >
-                <div className="flex items-start gap-2.5">
-                  <CheckCircle2
-                    className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700"
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold">
-                      Bill {savedFeedback.billNo}{' '}
-                      {savedFeedback.wasUpdated
-                        ? 'Updated Permanently in Firestore'
-                        : 'Saved Permanently to Firestore'}
-                      {savedFeedback.updatedPoints !== null &&
-                        ` · Customer Credits Ledger: ${savedFeedback.updatedPoints} pts`}
-                    </p>
-                    {savedFeedback.smsBody && (
-                      <>
-                        <p className="mt-1.5 rounded-md border border-emerald-200 bg-white p-2.5 font-mono text-[11px] leading-relaxed text-slate-700 break-words">
-                          {savedFeedback.smsBody}
-                        </p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <a
-                            href={`sms:+91${savedFeedback.phone}?body=${encodeURIComponent(
-                              savedFeedback.smsBody
-                            )}`}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
-                          >
-                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Send SMS Now</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => handleCopySms(savedFeedback.smsBody!)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                          >
-                            {copiedSms ? (
-                              <>
-                                <Check
-                                  className="h-3.5 w-3.5 text-emerald-700"
-                                  aria-hidden="true"
-                                />
-                                <span>SMS Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Copy SMS Text</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Studio UPI ID & Payment Numbers */}
-            <div className="mt-5 border-t border-slate-200 pt-4">
-              <p className="text-xs font-semibold text-slate-500">
-                Studio UPI &amp; Payment Numbers
-              </p>
-
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <img
-                    src={activeBillQrSrc}
-                    alt="UPI QR code for Abimanyu M"
-                    referrerPolicy="no-referrer"
-                    className="h-14 w-14 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-slate-500">
-                      Paytm UPI · {STUDIO_UPI_NAME}
-                    </p>
-                    <p className="truncate font-mono text-xs font-bold text-slate-900">
-                      {STUDIO_UPI_ID}
-                    </p>
-                    <p className="text-[11px] text-blue-800">
-                      {billingMath.netPayable > 0
-                        ? `Dynamic QR encoded for ₹${billingMath.netPayable.toFixed(2)}`
-                        : 'Enter item rate to embed exact amount in QR'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyNumber(STUDIO_UPI_ID)}
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                <label
+                  title="Auto-open SMS app after Save & Send SMS"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 h-9 text-[10px] font-semibold text-slate-600 whitespace-nowrap"
                 >
-                  {copiedPhone === STUDIO_UPI_ID ? (
-                    <>
-                      <Check
-                        className="h-3 w-3 text-emerald-700"
-                        aria-hidden="true"
-                      />
-                      <span className="text-emerald-800">Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" aria-hidden="true" />
-                      <span>Copy UPI</span>
-                    </>
-                  )}
-                </button>
-              </div>
+                  <input
+                    type="checkbox"
+                    checked={autoTriggerSms}
+                    onChange={(e) => setAutoTriggerSms(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700"
+                  />
+                  <span>Auto SMS</span>
+                </label>
 
-              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {BUSINESS_INFO.phones.map((phone) => (
-                  <div
-                    key={phone.raw}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-                  >
-                    <span className="font-display text-sm font-bold tabular-nums text-slate-900">
-                      {phone.display}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyNumber(phone.raw)}
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                      >
-                        {copiedPhone === phone.raw ? (
-                          <>
-                            <Check
-                              className="h-3 w-3 text-emerald-700"
-                              aria-hidden="true"
-                            />
-                            <span className="text-emerald-800">Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" aria-hidden="true" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-                      <a
-                        href={phone.telHref}
-                        aria-label={`Call ${phone.display}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded bg-blue-700 text-white hover:bg-blue-800"
-                      >
-                        <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-                ))}
+                <a
+                  ref={smsAnchorRef}
+                  href={smsHref ?? '#'}
+                  className="hidden"
+                  aria-hidden="true"
+                >
+                  Send SMS
+                </a>
               </div>
             </div>
           </div>
 
-          {/* Right: Clean Executive Printable Invoice */}
-          <div className="flex flex-col lg:col-span-6 lg:h-full lg:overflow-y-auto lg:pr-0.5 print:h-auto print:overflow-visible">
-            <div className="glass-apple mb-3 space-y-2 rounded-2xl p-3 shadow-2xs print:hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800">
-                  PDF &amp; Print Paper Size · {activePaperSpec.label} (
-                  {activePaperSpec.dimensionsLabel})
-                </span>
-                {activePaperSpec.supportsLandscape && (
-                  <div
-                    role="group"
-                    aria-label="Paper orientation"
-                    className="inline-flex rounded-xl border border-slate-200 bg-white/80 p-0.5"
-                  >
-                    {(['portrait', 'landscape'] as const).map((dir) => (
-                      <button
-                        key={dir}
-                        type="button"
-                        onClick={() => setPrintOrientation(dir)}
-                        className={`min-h-[28px] rounded-lg px-2.5 py-0.5 text-[11px] font-bold capitalize transition-colors whitespace-nowrap ${
-                          printOrientation === dir
-                            ? 'bg-slate-900 text-white shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {dir}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
+          {/* RIGHT COLUMN: Paper Selector + Live Invoice Preview + Always-Visible Print/PDF/Share Bar */}
+          <div className="flex flex-col lg:col-span-6 lg:h-full lg:overflow-hidden print:h-auto print:overflow-visible">
+            {/* Slim Paper Size Bar */}
+            <div className="shrink-0 glass-apple flex flex-wrap items-center justify-between gap-1.5 rounded-2xl px-2.5 py-1.5 shadow-2xs print:hidden">
               <div
                 role="group"
                 aria-label="All PDF and print paper sizes"
-                className="flex flex-wrap gap-1.5"
+                className="flex flex-wrap items-center gap-1"
               >
                 {BILL_PAPER_SIZES.map((size) => {
                   const active = paperSize === size.id;
@@ -2604,7 +3199,7 @@ export function OnlineBillingPaymentsSection({
                       type="button"
                       title={`${size.label} (${size.dimensionsLabel})`}
                       onClick={() => setPaperSize(size.id)}
-                      className={`min-h-[34px] rounded-xl border px-2.5 py-1 text-xs font-bold transition-all whitespace-nowrap ${
+                      className={`h-7 rounded-lg border px-2 text-[11px] font-bold transition-all whitespace-nowrap ${
                         active
                           ? size.category === 'thermal'
                             ? 'border-emerald-600 bg-gradient-to-r from-emerald-600 to-teal-500 text-white shadow-xs'
@@ -2617,573 +3212,551 @@ export function OnlineBillingPaymentsSection({
                   );
                 })}
               </div>
+
+              {activePaperSpec.supportsLandscape && (
+                <div
+                  role="group"
+                  aria-label="Paper orientation"
+                  className="inline-flex rounded-lg border border-slate-200 bg-white/80 p-0.5 shrink-0"
+                >
+                  {(['portrait', 'landscape'] as const).map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      onClick={() => setPrintOrientation(dir)}
+                      className={`h-6 rounded-md px-2 text-[10px] font-bold capitalize transition-colors whitespace-nowrap ${
+                        printOrientation === dir
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {dir}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div
-              id="printable-bill-sheet"
-              className={`mx-auto w-full overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm print:overflow-visible print:rounded-none print:shadow-none ${
-                paperSize === 'thermal-58'
-                  ? 'thermal-receipt-58 max-w-[260px]'
-                  : paperSize === 'thermal-80'
-                    ? 'thermal-receipt thermal-receipt-80 max-w-sm'
-                    : paperSize === 'a6'
-                      ? 'max-w-sm'
-                      : paperSize === 'a5'
-                        ? 'max-w-md'
-                        : ''
-              }`}
-            >
-              {/* Top Studio Accent Strip */}
+            {/* Viewport-Fitted Live Invoice Preview */}
+            <div className="mt-2 flex-1 min-h-0 overflow-y-auto pr-0.5 print:mt-0 print:overflow-visible">
               <div
-                className="h-2 w-full bg-gradient-to-r from-blue-700 via-indigo-600 to-amber-500"
-                aria-hidden="true"
-              />
+                id="printable-bill-sheet"
+                className={`mx-auto w-full overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm print:overflow-visible print:rounded-none print:shadow-none ${
+                  paperSize === 'thermal-58'
+                    ? 'thermal-receipt-58 max-w-[260px]'
+                    : paperSize === 'thermal-80'
+                      ? 'thermal-receipt thermal-receipt-80 max-w-sm'
+                      : paperSize === 'a6'
+                        ? 'max-w-sm'
+                        : paperSize === 'a5'
+                          ? 'max-w-md'
+                          : ''
+                }`}
+              >
+                {/* Top Studio Accent Strip */}
+                <div
+                  className="h-1.5 w-full bg-gradient-to-r from-blue-700 via-indigo-600 to-amber-500"
+                  aria-hidden="true"
+                />
 
-              {isThermalLayout ? (
-                /* 80mm Compact Supermarket / Thermal Slip Layout */
-                <div className="p-4 text-slate-900">
-                  <div className="border-b border-dashed border-slate-400 pb-3 text-center">
-                    <div className="mx-auto mb-1.5 flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-blue-700 to-indigo-800 font-display text-sm font-bold text-white">
-                      AM
+                {isThermalLayout ? (
+                  /* Compact Thermal Slip Layout */
+                  <div className="p-3.5 text-slate-900">
+                    <div className="border-b border-dashed border-slate-400 pb-2 text-center">
+                      <img
+                        src={STUDIO_LOGO_IMAGE}
+                        alt="AM Designs & Online Service Centre Logo"
+                        referrerPolicy="no-referrer"
+                        className="mx-auto mb-1 h-11 w-11 object-contain bg-transparent"
+                      />
+                      <h3 className="font-display text-sm font-bold tracking-tight text-slate-950">
+                        {BUSINESS_INFO.name}
+                      </h3>
+                      <p className="mt-0.5 text-[10px] text-slate-600">{BUSINESS_INFO.location}</p>
+                      <p className="mt-0.5 text-[10px] font-semibold tabular-nums text-slate-800">
+                        Ph: {BUSINESS_INFO.phones[0].display} / {BUSINESS_INFO.phones[1].display}
+                      </p>
                     </div>
-                    <h3 className="font-display text-sm font-bold tracking-tight text-slate-950">
-                      {BUSINESS_INFO.name}
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-slate-600">
-                      {BUSINESS_INFO.location}
-                    </p>
-                    <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-800">
-                      Ph: {BUSINESS_INFO.phones[0].display} / {BUSINESS_INFO.phones[1].display}
-                    </p>
-                  </div>
 
-                  <div className="space-y-1 border-b border-dashed border-slate-400 py-2.5 text-[11px]">
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Bill No:</span>
-                      <span className="font-mono font-bold tabular-nums text-slate-950">
-                        {billNumber}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Date:</span>
-                      <span className="tabular-nums text-slate-800">{billDateTime}</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Customer:</span>
-                      <span className="truncate font-semibold text-slate-900">
-                        {customerName.trim() || 'Walk-in Customer'}
-                      </span>
-                    </div>
-                    {normalizedCustomerPhone && (
+                    <div className="space-y-0.5 border-b border-dashed border-slate-400 py-2 text-[11px]">
                       <div className="flex justify-between gap-2">
-                        <span className="text-slate-500">Mobile:</span>
-                        <span className="tabular-nums text-slate-800">
-                          {normalizedCustomerPhone}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Payment:</span>
-                      <span className="font-semibold text-slate-900">
-                        {paymentMode.split(' ')[0]} · {paymentStatus}
-                      </span>
-                    </div>
-                  </div>
-
-                  <table className="mt-2.5 w-full border-collapse text-[11px]">
-                    <thead>
-                      <tr className="border-b border-dashed border-slate-400 text-left text-slate-600">
-                        <th className="py-1.5 pr-1 font-bold">Item</th>
-                        <th className="py-1.5 px-1 text-center font-bold">Qty</th>
-                        <th className="py-1.5 pl-1 text-right font-bold">Amt</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-dotted divide-slate-300">
-                      {billItems.length === 0 ? (
-                        <tr>
-                          <td colSpan={3} className="py-4 text-center text-slate-400">
-                            Add services to preview receipt
-                          </td>
-                        </tr>
-                      ) : (
-                        billItems.map((row) => {
-                          const rateNum = Number.parseFloat(row.rate);
-                          const validRate = !Number.isNaN(rateNum) && rateNum > 0;
-                          const lineAmount = validRate ? row.qty * rateNum : 0;
-                          return (
-                            <tr key={row.id}>
-                              <td className="py-1.5 pr-1 font-medium text-slate-900">
-                                {row.name}
-                              </td>
-                              <td className="py-1.5 px-1 text-center tabular-nums">
-                                {row.qty}
-                              </td>
-                              <td className="py-1.5 pl-1 text-right font-semibold tabular-nums text-slate-950">
-                                {validRate ? `₹${lineAmount.toFixed(2)}` : 'Quote'}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-
-                  <div className="mt-2.5 space-y-1 border-t border-dashed border-slate-400 pt-2 text-[11px]">
-                    {billingMath.hasPricedItem && (
-                      <div className="flex justify-between text-slate-600">
-                        <span>Subtotal</span>
-                        <span className="tabular-nums">
-                          ₹{billingMath.subtotal.toFixed(2)}
-                        </span>
-                      </div>
-                    )}
-                    {billingMath.totalDiscountOnBill > 0 && (
-                      <div className="flex justify-between text-emerald-700">
-                        <span>Discount / Credits</span>
-                        <span className="tabular-nums">
-                          - ₹{billingMath.totalDiscountOnBill.toFixed(2)}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between border-y border-dashed border-slate-400 py-2">
-                      <span className="text-xs font-bold text-slate-950">NET TOTAL</span>
-                      <span className="font-display text-lg font-bold tabular-nums text-slate-950">
-                        {billingMath.hasPricedItem
-                          ? `₹${billingMath.netPayable.toFixed(2)}`
-                          : 'As Quoted'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {billNotes.trim() && (
-                    <p className="mt-2 text-[10px] text-slate-600">
-                      <span className="font-bold text-slate-800">Ref:</span>{' '}
-                      {billNotes.trim()}
-                    </p>
-                  )}
-
-                  <div className="print-avoid-break mt-3 flex flex-col items-center border-t border-dashed border-slate-400 pt-3 text-center">
-                    {paymentMode.includes('UPI') && (
-                      <a
-                        href={upiPayHref}
-                        className="mb-2 inline-flex flex-col items-center rounded-lg border border-slate-300 bg-white p-1.5"
-                      >
-                        <img
-                          src={activeBillQrSrc}
-                          alt="Scan to Pay UPI QR code"
-                          referrerPolicy="no-referrer"
-                          className="h-20 w-20 object-contain"
-                        />
-                        <span className="mt-1 text-[10px] font-bold tracking-wide text-slate-900 uppercase">
-                          Scan to Pay · UPI
-                        </span>
-                      </a>
-                    )}
-                    <img
-                      src={STUDIO_STAMP_IMAGE}
-                      alt="AM Design and Online Service Center Punalvasal official stamp"
-                      referrerPolicy="no-referrer"
-                      className="h-24 w-24 object-contain mix-blend-multiply print:mix-blend-normal"
-                    />
-                    <div className="mt-2 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
-                      Authorized Signatory
-                    </div>
-                    <p className="mt-1 text-[10px] font-bold text-slate-800">
-                      Thank you! Visit Again
-                    </p>
-                    <p className="text-[10px] text-slate-500">
-                      Instagram: {BUSINESS_INFO.instagramHandle}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                /* Modern Executive A4 Invoice Layout */
-                <>
-                  {/* Clean Studio Letterhead */}
-                  <div className="border-b border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 px-6 py-5 sm:px-7">
-                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-                      <div className="flex items-start gap-3.5">
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-700 via-indigo-700 to-blue-900 font-display text-lg font-bold tracking-tight text-white shadow-xs">
-                          AM
-                        </div>
-                        <div>
-                          <h3 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950">
-                            {BUSINESS_INFO.name}
-                          </h3>
-                          <p className="mt-0.5 text-xs font-medium text-slate-600">
-                            {BUSINESS_INFO.location}
-                          </p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-700">
-                            <span className="tabular-nums">
-                              Ph: {BUSINESS_INFO.phones[0].display} /{' '}
-                              {BUSINESS_INFO.phones[1].display}
-                            </span>
-                            <span aria-hidden="true" className="text-slate-300">
-                              ·
-                            </span>
-                            <span className="text-blue-800">
-                              {BUSINESS_INFO.instagramHandle}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="sm:text-right">
-                        <p className="text-[11px] font-bold tracking-[0.18em] text-blue-700 uppercase">
-                          Service Invoice
-                        </p>
-                        <p className="mt-1 font-mono text-sm font-bold tabular-nums text-slate-950">
+                        <span className="text-slate-500">Bill No:</span>
+                        <span className="font-mono font-bold tabular-nums text-slate-950">
                           {billNumber}
-                        </p>
-                        <p className="mt-0.5 text-[11px] tabular-nums text-slate-600">
-                          {billDateTime}
-                        </p>
-                        <div
-                          className={`mt-2 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11px] font-bold ${
-                            paymentStatus === 'Paid'
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                              : 'border-amber-300 bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {paymentStatus === 'Paid' ? (
-                            <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{paymentStatus}</span>
-                        </div>
+                        </span>
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="p-6 sm:p-7">
-                    {/* Customer & Payment Metadata Grid */}
-                    <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs sm:grid-cols-2">
-                      <div>
-                        <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                          Billed To
-                        </p>
-                        <p className="mt-1 font-display text-sm font-bold text-slate-950">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Date:</span>
+                        <span className="tabular-nums text-slate-800">{billDateTime}</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Customer:</span>
+                        <span className="truncate font-semibold text-slate-900">
                           {customerName.trim() || 'Walk-in Customer'}
-                        </p>
-                        <p className="mt-0.5 tabular-nums text-slate-600">
-                          Mobile: {normalizedCustomerPhone || 'Not provided'}
-                        </p>
-                        {normalizedCustomerPhone.length === 10 &&
-                          billingMath.creditsEarned > 0 && (
-                            <p className="mt-1 text-[11px] font-semibold text-blue-800 tabular-nums">
-                              Loyalty Credits: +{billingMath.creditsEarned} pts on this bill
-                            </p>
-                          )}
+                        </span>
                       </div>
-
-                      <div className="sm:text-right">
-                        <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                          Payment Info
-                        </p>
-                        <p className="mt-1 font-semibold text-slate-900">{paymentMode}</p>
-                        {paymentMode.includes('UPI') && (
-                          <p className="mt-0.5 font-mono text-[11px] text-slate-600">
-                            UPI: {STUDIO_UPI_ID}
-                          </p>
-                        )}
-                        <p className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
-                          Items: {billItems.length} · Total Qty:{' '}
-                          {billItems.reduce((sum, item) => sum + item.qty, 0)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Itemized Service Table */}
-                    <div className="mt-5 overflow-hidden rounded-xl border border-slate-200">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead>
-                          <tr className="bg-slate-900 text-white">
-                            <th className="py-2.5 px-3 font-semibold">#</th>
-                            <th className="py-2.5 pr-3 font-semibold">
-                              Service Particulars
-                            </th>
-                            <th className="py-2.5 px-2.5 text-center font-semibold">Qty</th>
-                            <th className="py-2.5 px-3 text-right font-semibold">Rate</th>
-                            <th className="py-2.5 px-3 text-right font-semibold">Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                          {billItems.length === 0 ? (
-                            <tr>
-                              <td colSpan={5} className="py-8 text-center text-slate-400">
-                                Add services to preview invoice
-                              </td>
-                            </tr>
-                          ) : (
-                            billItems.map((row, idx) => {
-                              const rateNum = Number.parseFloat(row.rate);
-                              const validRate = !Number.isNaN(rateNum) && rateNum > 0;
-                              const lineAmount = validRate ? row.qty * rateNum : 0;
-                              return (
-                                <tr
-                                  key={row.id}
-                                  className={
-                                    idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'
-                                  }
-                                >
-                                  <td className="py-2.5 px-3 font-mono text-[11px] tabular-nums text-slate-500">
-                                    {String(idx + 1).padStart(2, '0')}
-                                  </td>
-                                  <td className="py-2.5 pr-3 font-medium text-slate-900">
-                                    {row.name}
-                                  </td>
-                                  <td className="py-2.5 px-2.5 text-center tabular-nums text-slate-700">
-                                    {row.qty}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums text-slate-600">
-                                    {validRate ? `₹${rateNum.toFixed(2)}` : '—'}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right font-semibold tabular-nums text-slate-950">
-                                    {validRate
-                                      ? `₹${lineAmount.toFixed(2)}`
-                                      : 'As Quoted'}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {/* Remarks & Highlighted Totals Summary */}
-                    <div className="print-avoid-break mt-5 grid grid-cols-1 gap-4 sm:grid-cols-12 sm:items-end">
-                      <div className="sm:col-span-6">
-                        {billNotes.trim() ? (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs text-slate-700">
-                            <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                              Reference / Application ID
-                            </p>
-                            <p className="mt-1 font-medium text-slate-900">
-                              {billNotes.trim()}
-                            </p>
-                          </div>
-                        ) : (
-                          <p className="text-[11px] leading-relaxed text-slate-500">
-                            Computer-generated service receipt from AM Designs &amp; Online
-                            Service Centre, Punalvasal.
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="space-y-1.5 text-xs sm:col-span-6">
-                        {billingMath.hasPricedItem && (
-                          <div className="flex justify-between px-1 text-slate-600">
-                            <span>Subtotal</span>
-                            <span className="font-semibold tabular-nums text-slate-900">
-                              ₹{billingMath.subtotal.toFixed(2)}
-                            </span>
-                          </div>
-                        )}
-                        {billingMath.totalDiscountOnBill > 0 && (
-                          <div className="flex justify-between px-1 text-emerald-700">
-                            <span>Discount / Credits</span>
-                            <span className="font-semibold tabular-nums">
-                              - ₹{billingMath.totalDiscountOnBill.toFixed(2)}
-                            </span>
-                          </div>
-                        )}
-                        {billingMath.gstAmount > 0 && (
-                          <div className="flex justify-between px-1 text-slate-600">
-                            <span>GST ({billingMath.gstRate}%)</span>
-                            <span className="font-semibold tabular-nums text-slate-900">
-                              + ₹{billingMath.gstAmount.toFixed(2)}
-                            </span>
-                          </div>
-                        )}
-                        <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/80 px-4 py-3">
-                          <div>
-                            <p className="text-[10px] font-bold tracking-wider text-blue-800 uppercase">
-                              Net Payable
-                            </p>
-                            <p className="text-[11px] font-medium text-slate-600">
-                              {paymentStatus}
-                            </p>
-                          </div>
-                          <span className="font-display text-2xl font-bold tabular-nums text-blue-950">
-                            {billingMath.hasPricedItem
-                              ? `₹${billingMath.netPayable.toFixed(2)}`
-                              : 'As Quoted'}
+                      {normalizedCustomerPhone && (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-500">Mobile:</span>
+                          <span className="tabular-nums text-slate-800">
+                            {normalizedCustomerPhone}
                           </span>
                         </div>
+                      )}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Status:</span>
+                        <span className={`font-bold ${getPaymentStatusTextClasses(paymentStatus)}`}>
+                          {paymentMode.split(' ')[0]} · {paymentStatus}
+                        </span>
                       </div>
                     </div>
 
-                    {/* Footer: Scan-to-Pay QR + Official Stamp Signature */}
-                    <div className="print-avoid-break mt-6 flex flex-col justify-between gap-5 border-t border-slate-200 pt-5 text-[11px] text-slate-600 sm:flex-row sm:items-end">
-                      <div className="flex items-end gap-3.5">
-                        {paymentMode.includes('UPI') && (
-                          <a
-                            href={upiPayHref}
-                            title={
-                              billingMath.netPayable > 0
-                                ? `Scan to pay ₹${billingMath.netPayable.toFixed(2)} via UPI`
-                                : 'Scan to pay via UPI'
-                            }
-                            className="inline-flex shrink-0 flex-col items-center rounded-xl border border-blue-200 bg-white p-2 shadow-2xs transition-shadow hover:shadow-sm"
-                          >
-                            <img
-                              src={activeBillQrSrc}
-                              alt="Scan to Pay UPI QR code"
-                              referrerPolicy="no-referrer"
-                              className="h-22 w-22 object-contain"
-                            />
-                            <span className="mt-1 text-[10px] font-bold tracking-wide text-blue-900 uppercase">
-                              Scan &amp; Pay UPI
-                            </span>
-                          </a>
+                    {paymentStatus === 'PAID' && paymentVerified && (
+                      <div className="mt-2 rounded-lg border-2 border-emerald-500 bg-emerald-600 px-2.5 py-1.5 text-center text-white">
+                        <p className="text-xs font-extrabold tracking-wide">
+                          ✓ PAYMENT SUCCESSFUL
+                        </p>
+                        {paymentUtr && (
+                          <p className="font-mono text-[10px] text-emerald-50">Ref: {paymentUtr}</p>
                         )}
-                        <div className="pb-0.5">
-                          <p className="font-display text-xs font-bold text-slate-900">
-                            Thank you for choosing AM Designs!
+                      </div>
+                    )}
+
+                    <table className="mt-2 w-full border-collapse text-[11px]">
+                      <thead>
+                        <tr className="border-b border-dashed border-slate-400 text-left text-slate-600">
+                          <th className="py-1 pr-1 font-bold">Item</th>
+                          <th className="py-1 px-1 text-center font-bold">Qty</th>
+                          <th className="py-1 pl-1 text-right font-bold">Amt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-dotted divide-slate-300">
+                        {billItems.length === 0 ? (
+                          <tr>
+                            <td colSpan={3} className="py-3 text-center text-slate-400">
+                              Add services to preview receipt
+                            </td>
+                          </tr>
+                        ) : (
+                          billItems.map((row) => {
+                            const rateNum = Number.parseFloat(row.rate);
+                            const validRate = !Number.isNaN(rateNum) && rateNum > 0;
+                            const lineAmount = validRate ? row.qty * rateNum : 0;
+                            return (
+                              <tr key={row.id}>
+                                <td className="py-1 pr-1 font-medium text-slate-900">{row.name}</td>
+                                <td className="py-1 px-1 text-center tabular-nums">{row.qty}</td>
+                                <td className="py-1 pl-1 text-right font-semibold tabular-nums text-slate-950">
+                                  {validRate ? `₹${lineAmount.toFixed(2)}` : 'Quote'}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+
+                    <div className="mt-2 space-y-1 border-t border-dashed border-slate-400 pt-1.5 text-[11px]">
+                      {billingMath.totalDiscountOnBill > 0 && (
+                        <div className="flex justify-between text-emerald-700">
+                          <span>Discount / Credits</span>
+                          <span className="tabular-nums">
+                            - ₹{billingMath.totalDiscountOnBill.toFixed(2)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between border-y border-dashed border-slate-400 py-1.5">
+                        <span className="text-xs font-bold text-slate-950">NET TOTAL</span>
+                        <span className="font-display text-base font-bold tabular-nums text-slate-950">
+                          {billingMath.hasPricedItem
+                            ? `₹${billingMath.netPayable.toFixed(2)}`
+                            : 'As Quoted'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="print-avoid-break mt-2.5 flex flex-col items-center border-t border-dashed border-slate-400 pt-2.5 text-center">
+                      {showBillUpiQr && (
+                        <a
+                          href={upiPayHref}
+                          className="mb-2 inline-flex flex-col items-center rounded-lg border border-slate-300 bg-white p-1.5"
+                        >
+                          <img
+                            src={activeBillQrSrc}
+                            alt="Scan to Pay UPI QR code"
+                            referrerPolicy="no-referrer"
+                            className="h-18 w-18 object-contain"
+                          />
+                          <span className="mt-0.5 text-[9px] font-bold tracking-wide text-slate-900 uppercase">
+                            Scan to Pay · UPI
+                          </span>
+                        </a>
+                      )}
+                      <img
+                        src={STUDIO_STAMP_IMAGE}
+                        alt="AM Design and Online Service Center Punalvasal official stamp"
+                        referrerPolicy="no-referrer"
+                        className="h-24 w-24 object-contain mix-blend-multiply print:mix-blend-normal"
+                      />
+                      <div className="mt-1.5 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
+                        Authorized Signatory
+                      </div>
+                      <p className="mt-1 text-[10px] font-bold text-slate-800">
+                        Thank you for choosing AM
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        Instagram: {BUSINESS_INFO.instagramHandle}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  /* Compact Proportional Executive A4 Invoice Layout */
+                  <>
+                    <div className="border-b border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 px-4 py-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={STUDIO_LOGO_IMAGE}
+                            alt="AM Designs & Online Service Centre Logo"
+                            referrerPolicy="no-referrer"
+                            className="h-13 w-13 shrink-0 object-contain bg-transparent"
+                          />
+                          <div>
+                            <h3 className="font-display text-base font-bold tracking-tight text-slate-950">
+                              {BUSINESS_INFO.name}
+                            </h3>
+                            <p className="text-[11px] font-medium text-slate-600">
+                              {BUSINESS_INFO.location}
+                            </p>
+                            <p className="text-[10px] font-semibold tabular-nums text-slate-700">
+                              Ph: {BUSINESS_INFO.phones[0].display} / {BUSINESS_INFO.phones[1].display}{' '}
+                              · <span className="text-blue-800">{BUSINESS_INFO.instagramHandle}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="text-[10px] font-bold tracking-[0.16em] text-blue-700 uppercase">
+                            Service Invoice
                           </p>
-                          <p className="mt-0.5 text-[11px] text-slate-600">
-                            Punalvasal, Thanjavur · Mon–Sat 9:00 AM – 8:30 PM
+                          <p className="font-mono text-xs font-bold tabular-nums text-slate-950">
+                            {billNumber}
                           </p>
-                          <p className="mt-0.5 text-[11px] font-medium text-slate-700 tabular-nums">
-                            Support: {BUSINESS_INFO.phones[0].display} ·{' '}
-                            {BUSINESS_INFO.instagramHandle}
+                          <p className="text-[10px] tabular-nums text-slate-600">{billDateTime}</p>
+                          <div
+                            className={`mt-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${getPaymentStatusBadgeClasses(
+                              paymentStatus
+                            )}`}
+                          >
+                            {paymentStatus === 'PAID' ? (
+                              <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{paymentStatus}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-4 space-y-3">
+                      {/* Large Prominent Green PAYMENT SUCCESSFUL Banner inside Bill */}
+                      {paymentStatus === 'PAID' && paymentVerified && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-500 bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 px-3.5 py-2.5 text-white shadow-xs">
+                          <div className="flex items-center gap-2">
+                            <CheckCircle2 className="h-5 w-5 shrink-0 text-white" aria-hidden="true" />
+                            <div>
+                              <p className="font-display text-sm font-extrabold tracking-wide">
+                                PAYMENT SUCCESSFUL
+                              </p>
+                              <p className="text-[10px] text-emerald-50">
+                                {[
+                                  paymentUtr ? `Ref: ${paymentUtr}` : '',
+                                  paymentTransactionId ? `Txn: ${paymentTransactionId}` : '',
+                                  paymentDate ? `${paymentDate}` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ') || 'Payment verified and permanently recorded.'}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="font-display text-base font-extrabold tabular-nums">
+                            ₹{(paidAmount > 0 ? paidAmount : billingMath.netPayable).toFixed(2)}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Customer & Payment Info Strip */}
+                      <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
+                        <div>
+                          <p className="text-[9px] font-bold tracking-wider text-slate-500 uppercase">
+                            Billed To
+                          </p>
+                          <p className="font-display text-xs font-bold text-slate-950">
+                            {customerName.trim() || 'Walk-in Customer'}
+                          </p>
+                          <p className="text-[11px] tabular-nums text-slate-600">
+                            Mobile: {normalizedCustomerPhone || 'Not provided'}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[9px] font-bold tracking-wider text-slate-500 uppercase">
+                            Payment Info
+                          </p>
+                          <p className="text-xs font-semibold text-slate-900">{paymentMode}</p>
+                          {showBillUpiQr && (
+                            <p className="font-mono text-[10px] text-slate-600">
+                              UPI: {STUDIO_UPI_ID}
+                            </p>
+                          )}
+                          <p className="text-[10px] text-slate-600 tabular-nums">
+                            Items: {billItems.length} · Qty:{' '}
+                            {billItems.reduce((sum, item) => sum + item.qty, 0)}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-center text-center min-w-[210px]">
-                        <img
-                          src={STUDIO_STAMP_IMAGE}
-                          alt="AM Design and Online Service Center Punalvasal official stamp"
-                          referrerPolicy="no-referrer"
-                          className="mb-2 h-32 w-32 sm:h-36 sm:w-36 object-contain mix-blend-multiply print:mix-blend-normal"
-                        />
-                        <div className="mb-1.5 w-52 border-b-2 border-slate-500" />
-                        <p className="text-xs font-extrabold text-slate-900">
-                          Authorized Signatory
-                        </p>
-                        <p className="text-[10px] font-medium text-slate-600">
-                          For {BUSINESS_INFO.name}
-                        </p>
+                      {/* Itemized Service Table */}
+                      <div className="overflow-hidden rounded-xl border border-slate-200">
+                        <table className="w-full border-collapse text-left text-[11px]">
+                          <thead>
+                            <tr className="bg-slate-900 text-white">
+                              <th className="py-1.5 px-2.5 font-semibold">#</th>
+                              <th className="py-1.5 pr-2 font-semibold">Service Particulars</th>
+                              <th className="py-1.5 px-2 text-center font-semibold">Qty</th>
+                              <th className="py-1.5 px-2.5 text-right font-semibold">Rate</th>
+                              <th className="py-1.5 px-2.5 text-right font-semibold">Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {billItems.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="py-5 text-center text-slate-400">
+                                  Add services to preview invoice
+                                </td>
+                              </tr>
+                            ) : (
+                              billItems.map((row, idx) => {
+                                const rateNum = Number.parseFloat(row.rate);
+                                const validRate = !Number.isNaN(rateNum) && rateNum > 0;
+                                const lineAmount = validRate ? row.qty * rateNum : 0;
+                                return (
+                                  <tr
+                                    key={row.id}
+                                    className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}
+                                  >
+                                    <td className="py-1.5 px-2.5 font-mono text-[10px] tabular-nums text-slate-500">
+                                      {String(idx + 1).padStart(2, '0')}
+                                    </td>
+                                    <td className="py-1.5 pr-2 font-medium text-slate-900">
+                                      {row.name}
+                                    </td>
+                                    <td className="py-1.5 px-2 text-center tabular-nums text-slate-700">
+                                      {row.qty}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-right tabular-nums text-slate-600">
+                                      {validRate ? `₹${rateNum.toFixed(2)}` : '—'}
+                                    </td>
+                                    <td className="py-1.5 px-2.5 text-right font-semibold tabular-nums text-slate-950">
+                                      {validRate ? `₹${lineAmount.toFixed(2)}` : 'As Quoted'}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Remarks + Net Payable Box */}
+                      <div className="print-avoid-break grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
+                        <div className="sm:col-span-6">
+                          {billNotes.trim() ? (
+                            <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 text-[11px] text-slate-700">
+                              <span className="font-bold text-slate-500 uppercase text-[9px]">
+                                Ref:{' '}
+                              </span>
+                              <span className="font-medium text-slate-900">{billNotes.trim()}</span>
+                            </div>
+                          ) : (
+                            <p className="text-[10px] leading-relaxed text-slate-500">
+                              Computer-generated receipt · {BUSINESS_INFO.name}, Punalvasal.
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="space-y-1 text-[11px] sm:col-span-6">
+                          {billingMath.totalDiscountOnBill > 0 && (
+                            <div className="flex justify-between px-1 text-emerald-700">
+                              <span>Discount / Credits</span>
+                              <span className="font-semibold tabular-nums">
+                                - ₹{billingMath.totalDiscountOnBill.toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                          {billingMath.gstAmount > 0 && (
+                            <div className="flex justify-between px-1 text-slate-600">
+                              <span>GST ({billingMath.gstRate}%)</span>
+                              <span className="font-semibold tabular-nums text-slate-900">
+                                + ₹{billingMath.gstAmount.toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/80 px-3 py-2">
+                            <div>
+                              <p className="text-[9px] font-bold tracking-wider text-blue-800 uppercase">
+                                Net Payable
+                              </p>
+                              <p className="text-[10px] font-semibold text-slate-600">
+                                {paymentStatus}
+                              </p>
+                            </div>
+                            <span className="font-display text-xl font-bold tabular-nums text-blue-950">
+                              {billingMath.hasPricedItem
+                                ? `₹${billingMath.netPayable.toFixed(2)}`
+                                : 'As Quoted'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Footer: Conditional UPI QR + Thank you for choosing AM + Enlarged Official Stamp & Signature */}
+                      <div className="print-avoid-break flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3 text-[11px] text-slate-600">
+                        <div className="flex items-end gap-3">
+                          {showBillUpiQr && (
+                            <a
+                              href={upiPayHref}
+                              title={
+                                billingMath.netPayable > 0
+                                  ? `Scan to pay ₹${billingMath.netPayable.toFixed(2)} via UPI`
+                                  : 'Scan to pay via UPI'
+                              }
+                              className="inline-flex shrink-0 flex-col items-center rounded-xl border border-blue-200 bg-white p-1.5 shadow-2xs"
+                            >
+                              <img
+                                src={activeBillQrSrc}
+                                alt="Scan to Pay UPI QR code"
+                                referrerPolicy="no-referrer"
+                                className="h-18 w-18 object-contain"
+                              />
+                              <span className="mt-0.5 text-[9px] font-bold tracking-wide text-blue-900 uppercase">
+                                Scan &amp; Pay UPI
+                              </span>
+                            </a>
+                          )}
+                          <div className="pb-0.5">
+                            <p className="font-display text-xs font-bold text-slate-900">
+                              Thank you for choosing AM
+                            </p>
+                            <p className="mt-0.5 text-[10px] text-slate-600">
+                              Punalvasal, Thanjavur · Mon–Sat 9:00 AM – 8:30 PM
+                            </p>
+                            <p className="mt-0.5 text-[10px] font-medium text-slate-700 tabular-nums">
+                              Support: {BUSINESS_INFO.phones[0].display} ·{' '}
+                              {BUSINESS_INFO.instagramHandle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-center text-center min-w-[185px]">
+                          <img
+                            src={STUDIO_STAMP_IMAGE}
+                            alt="AM Design and Online Service Center Punalvasal official stamp"
+                            referrerPolicy="no-referrer"
+                            className="mb-1.5 h-28 w-28 object-contain mix-blend-multiply print:mix-blend-normal"
+                          />
+                          <div className="mb-1 w-44 border-b-2 border-slate-500" />
+                          <p className="text-[11px] font-extrabold text-slate-900">
+                            Authorized Signatory
+                          </p>
+                          <p className="text-[9px] font-medium text-slate-600">
+                            For {BUSINESS_INFO.name}
+                          </p>
+                        </div>
                       </div>
                     </div>
+                  </>
+                )}
+              </div>
+
+              {printBlockedNotice && (
+                <div
+                  role="status"
+                  className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950 print:hidden"
+                >
+                  <span className="font-semibold">
+                    Print dialog blocked in preview — use Direct PDF or HTML export:
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={downloadingDirectPdf}
+                      onClick={() => void handleDownloadDirectPdf()}
+                      className="rounded-md bg-blue-700 px-2.5 py-1 text-[10px] font-bold text-white"
+                    >
+                      PDF ({activePaperSpec.shortLabel})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPrintableBill}
+                      className="rounded-md bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white"
+                    >
+                      HTML Sheet
+                    </button>
                   </div>
-                </>
+                </div>
               )}
             </div>
 
-            {billError && (
-              <div
-                role="alert"
-                className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 print:hidden"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{billError}</span>
-              </div>
-            )}
-
-            {printBlockedNotice && (
-              <div
-                role="status"
-                className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 print:hidden"
-              >
-                <p className="font-semibold">
-                  Browser print dialog was blocked in this preview or mobile view.
-                </p>
-                <p className="text-[11px] leading-relaxed text-amber-900">
-                  Use <strong>Download PDF ({activePaperSpec.shortLabel})</strong> to save
-                  the formatted PDF right away, or download the Printable HTML file.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    disabled={downloadingDirectPdf}
-                    onClick={() => void handleDownloadDirectPdf()}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download PDF ({activePaperSpec.shortLabel})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadPrintableBill}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download HTML Sheet</span>
-                  </button>
-                  {typeof window !== 'undefined' && window.self !== window.top && (
-                    <a
-                      href={window.location.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Open Full Tab to Print</span>
-                    </a>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Print, Direct UPI Pay, SMS, WhatsApp Actions (Responsive Grid on Mobile & Desktop) */}
-            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 print:hidden">
-              {paymentMode.includes('UPI') && (
-                <a
-                  href={upiPayHref}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-600/20 transition-all hover:-translate-y-0.5 hover:brightness-110 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
-                >
-                  <QrCode className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {billingMath.netPayable > 0
-                      ? `Pay ₹${billingMath.netPayable.toFixed(2)} via UPI`
-                      : 'Pay via UPI App'}
-                  </span>
-                </a>
-              )}
-
+            {/* Pinned Bottom Output Bar: Print, PDF, Pay UPI (UPI only), SMS, WhatsApp — Always Visible */}
+            <div className="shrink-0 mt-2 flex flex-wrap items-center gap-1.5 print:hidden">
               <button
                 type="button"
                 onClick={handleOpenPrintModal}
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:-translate-y-0.5 hover:brightness-110 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 whitespace-nowrap"
               >
-                <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Print Bill (All-Size PDF)</span>
+                <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Print Bill</span>
               </button>
 
               <button
                 type="button"
                 disabled={downloadingDirectPdf}
                 onClick={() => void handleDownloadDirectPdf()}
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-blue-300 bg-gradient-to-r from-blue-50 to-cyan-50 px-4 py-2.5 text-sm font-bold text-blue-900 shadow-2xs transition-all hover:-translate-y-0.5 hover:border-blue-400 disabled:opacity-60 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-blue-300 bg-gradient-to-r from-blue-50 to-cyan-50 px-3 text-xs font-bold text-blue-900 shadow-2xs transition-all hover:border-blue-400 disabled:opacity-60 whitespace-nowrap"
               >
-                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  {downloadingDirectPdf
-                    ? 'Building PDF...'
-                    : `Download PDF (${activePaperSpec.shortLabel})`}
+                  {downloadingDirectPdf ? 'Building...' : `PDF (${activePaperSpec.shortLabel})`}
                 </span>
               </button>
+
+              {showBillUpiQr && (
+                <a
+                  href={upiPayHref}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 whitespace-nowrap"
+                >
+                  <QrCode className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Pay UPI</span>
+                </a>
+              )}
 
               {smsHref ? (
                 <a
                   href={smsHref}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-cyan-500/20 transition-all hover:-translate-y-0.5 hover:brightness-110 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 whitespace-nowrap"
                 >
-                  <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Send SMS</span>
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>SMS</span>
                 </a>
               ) : (
                 <button
                   type="button"
                   onClick={() => validateBeforeSave(true)}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-cyan-500/20 transition-all hover:-translate-y-0.5 hover:brightness-110 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 whitespace-nowrap"
                 >
-                  <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Send SMS</span>
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>SMS</span>
                 </button>
               )}
 
@@ -3196,12 +3769,10 @@ export function OnlineBillingPaymentsSection({
                     e.preventDefault();
                   }
                 }}
-                className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-emerald-600/20 transition-all hover:-translate-y-0.5 hover:brightness-110 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
-                  paymentMode.includes('UPI') ? 'sm:col-span-2' : ''
-                }`}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 px-3 text-xs font-bold text-white shadow-sm transition-all hover:brightness-110 whitespace-nowrap"
               >
-                <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>WhatsApp Bill</span>
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>WhatsApp</span>
               </a>
             </div>
           </div>
@@ -3565,8 +4136,12 @@ export function OnlineBillingPaymentsSection({
                                 ? `₹${bill.netPayable.toFixed(2)}`
                                 : 'Quoted'}
                             </p>
-                            <p className="text-[10px] font-semibold text-emerald-700">
-                              {bill.paymentStatus}
+                            <p
+                              className={`text-[10px] font-bold ${getPaymentStatusTextClasses(
+                                bill.paymentStatus
+                              )}`}
+                            >
+                              {normalizePaymentStatus(bill.paymentStatus)}
                             </p>
                           </div>
                         </div>
@@ -3663,8 +4238,14 @@ export function OnlineBillingPaymentsSection({
                                 : 'Quoted'}
                             </td>
                             <td className="py-2.5 px-2 text-slate-600">
-                              <p className="font-medium text-slate-800">{bill.paymentStatus}</p>
-                              <p className="text-[11px] text-slate-500 truncate max-w-[140px]">
+                              <span
+                                className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${getPaymentStatusBadgeClasses(
+                                  bill.paymentStatus
+                                )}`}
+                              >
+                                {normalizePaymentStatus(bill.paymentStatus)}
+                              </span>
+                              <p className="mt-0.5 text-[11px] text-slate-500 truncate max-w-[140px]">
                                 {bill.paymentMode}
                               </p>
                             </td>
@@ -4017,12 +4598,41 @@ export function OnlineBillingPaymentsSection({
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-500">Payment</span>
-                  <p className="mt-0.5 font-semibold text-slate-900">
-                    {viewingBill.paymentStatus}
+                  <p
+                    className={`mt-0.5 font-bold ${getPaymentStatusTextClasses(
+                      viewingBill.paymentStatus
+                    )}`}
+                  >
+                    {normalizePaymentStatus(viewingBill.paymentStatus)}
                   </p>
                   <p className="text-[11px] text-slate-600">{viewingBill.paymentMode}</p>
                 </div>
               </div>
+
+              {normalizePaymentStatus(viewingBill.paymentStatus) === 'PAID' &&
+                viewingBill.paymentVerified && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-500 bg-emerald-50 px-3.5 py-2.5 text-emerald-950">
+                    <div>
+                      <p className="font-display text-xs font-extrabold text-emerald-800">
+                        ✓ PAYMENT SUCCESSFUL — VERIFIED
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-emerald-900">
+                        {[
+                          viewingBill.paymentUtr ? `UTR: ${viewingBill.paymentUtr}` : '',
+                          viewingBill.paymentTransactionId
+                            ? `Txn: ${viewingBill.paymentTransactionId}`
+                            : '',
+                          viewingBill.paymentDate ? `Date: ${viewingBill.paymentDate}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    <span className="font-display text-sm font-extrabold tabular-nums text-emerald-800">
+                      ₹{(viewingBill.paidAmount ?? viewingBill.netPayable).toFixed(2)}
+                    </span>
+                  </div>
+                )}
 
               <div className="overflow-x-auto rounded-2xl border border-slate-200">
                 <table className="w-full text-left text-xs">

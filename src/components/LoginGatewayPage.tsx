@@ -61,6 +61,8 @@ const PORTAL_META: Record<
   LoginTab,
   {
     title: string;
+    subtitle: string;
+    headerGradient: string;
     activeTabGradient: string;
     primaryBtnGradient: string;
     shortLabel: string;
@@ -68,36 +70,48 @@ const PORTAL_META: Record<
   }
 > = {
   login: {
-    title: 'Login to your account',
-    activeTabGradient: 'bg-gradient-to-r from-violet-600 via-blue-600 to-indigo-600 text-white shadow-sm shadow-indigo-500/25',
+    title: 'Customer Login',
+    subtitle: 'Track service orders, prints & billing receipts',
+    headerGradient: 'from-indigo-600 via-blue-600 to-violet-600',
+    activeTabGradient:
+      'bg-gradient-to-r from-indigo-600 via-blue-600 to-violet-600 text-white shadow-md shadow-indigo-500/30',
     primaryBtnGradient:
-      'bg-gradient-to-r from-violet-600 via-blue-600 to-indigo-600 hover:from-violet-700 hover:via-blue-700 hover:to-indigo-700 shadow-sm shadow-indigo-500/25',
+      'bg-gradient-to-r from-indigo-600 via-blue-600 to-violet-600 hover:from-indigo-700 hover:via-blue-700 hover:to-violet-700 shadow-md shadow-indigo-500/25',
     shortLabel: 'Login',
     fullLabel: 'Login',
   },
   signup: {
-    title: 'Create your account',
-    activeTabGradient: 'bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 text-white shadow-sm shadow-cyan-500/25',
+    title: 'Create Customer Account',
+    subtitle: 'Register in seconds for instant online service updates',
+    headerGradient: 'from-sky-600 via-cyan-600 to-teal-600',
+    activeTabGradient:
+      'bg-gradient-to-r from-sky-600 via-cyan-600 to-teal-600 text-white shadow-md shadow-cyan-500/30',
     primaryBtnGradient:
-      'bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-600 hover:from-blue-700 hover:via-cyan-700 hover:to-teal-700 shadow-sm shadow-cyan-500/25',
+      'bg-gradient-to-r from-sky-600 via-cyan-600 to-teal-600 hover:from-sky-700 hover:via-cyan-700 hover:to-teal-700 shadow-md shadow-cyan-500/25',
     shortLabel: 'Sign Up',
     fullLabel: 'Sign Up',
   },
   staff: {
-    title: 'Staff Portal',
-    activeTabGradient: 'bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 text-white shadow-sm shadow-pink-500/25',
+    title: 'Staff Portal Login',
+    subtitle: 'Monthly attendance calendar, salary pay slips & counter desk',
+    headerGradient: 'from-emerald-600 via-teal-600 to-cyan-600',
+    activeTabGradient:
+      'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white shadow-md shadow-emerald-500/30',
     primaryBtnGradient:
-      'bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:from-violet-700 hover:via-fuchsia-700 hover:to-pink-700 shadow-sm shadow-pink-500/25',
+      'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-700 hover:via-teal-700 hover:to-cyan-700 shadow-md shadow-emerald-500/25',
     shortLabel: 'Staff',
-    fullLabel: 'Staff Portal',
+    fullLabel: 'Staff Login',
   },
   shop: {
-    title: 'Admin Portal',
-    activeTabGradient: 'bg-gradient-to-r from-pink-600 via-rose-600 to-orange-500 text-white shadow-sm shadow-orange-500/25',
+    title: 'Admin Portal Login',
+    subtitle: 'Shop Owner · Billing, Settlement, Staff Attendance & Cloud Sync',
+    headerGradient: 'from-rose-600 via-pink-600 to-amber-500',
+    activeTabGradient:
+      'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 text-white shadow-md shadow-rose-500/30',
     primaryBtnGradient:
-      'bg-gradient-to-r from-pink-600 via-rose-600 to-orange-500 hover:from-pink-700 hover:via-rose-700 hover:to-orange-600 shadow-sm shadow-orange-500/25',
+      'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-500 hover:from-rose-700 hover:via-pink-700 hover:to-amber-600 shadow-md shadow-rose-500/25',
     shortLabel: 'Admin',
-    fullLabel: 'Admin Portal',
+    fullLabel: 'Admin Login',
   },
 };
 
@@ -789,39 +803,51 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
         className="pointer-events-none absolute -inset-2.5 rounded-[30px] bg-gradient-to-r from-violet-500/25 via-blue-500/20 via-cyan-400/20 via-pink-500/25 to-orange-500/25 blur-xl"
       />
 
-      <div className="glass-apple relative overflow-hidden rounded-3xl border border-white/85 ring-1 ring-indigo-200/75">
-          {/* Colorful 5-Stop Spectrum Hairline */}
+      <div className="relative overflow-hidden rounded-3xl border border-white/90 bg-white/95 shadow-[0_24px_60px_-16px_rgba(79,70,229,0.28)] ring-1 ring-indigo-200/70 backdrop-blur-xl">
+          {/* Dynamic Colorful Portal Header Banner */}
           <div
-            className="animate-gradient-flow h-1.5 w-full bg-gradient-to-r from-violet-600 via-blue-600 via-cyan-500 via-pink-500 to-orange-500"
-            aria-hidden="true"
-          />
-
-          <div className="p-5 sm:p-7">
-            {/* Centered Big Shop Logo & Portal Title */}
-            <div className="flex flex-col items-center text-center">
+            className={`relative overflow-hidden bg-gradient-to-r ${meta.headerGradient} px-5 py-5 text-center text-white transition-all duration-300 sm:px-7`}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-12 -right-12 h-36 w-36 rounded-full bg-white/15 blur-2xl"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-12 -left-12 h-36 w-36 rounded-full bg-white/15 blur-2xl"
+            />
+            <div className="relative flex flex-col items-center">
               {showLogo && (
-                <div className="relative mb-3.5">
+                <div className="relative mb-3">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -inset-2 rounded-full bg-gradient-to-tr from-violet-500/35 via-cyan-400/30 to-pink-500/35 blur-lg"
+                    className="pointer-events-none absolute -inset-1.5 rounded-2xl bg-white/35 blur-md"
                   />
-                  <img
-                    src="/assets/aistudio/icon-512_df41b7dd.png"
-                    alt="AM Designs & Online Service Centre Logo"
-                    className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full bg-[#060c1b] object-contain p-1 shadow-xl shadow-indigo-500/30 ring-4 ring-white/90"
-                  />
+                  <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl bg-white/95 p-2 shadow-lg ring-2 ring-white/80 sm:h-24 sm:w-24">
+                    <img
+                      src="/assets/am-logo-transparent.png"
+                      alt="AM Designs & Online Service Centre Logo"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
                 </div>
               )}
-              <h2 className="font-display text-2xl font-bold tracking-tight text-slate-950 [text-wrap:balance]">
+              <h2 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl [text-wrap:balance]">
                 {meta.title}
               </h2>
+              <p className="mt-1 text-xs font-medium text-white/90">
+                {meta.subtitle}
+              </p>
             </div>
+          </div>
 
+          <div className="p-5 sm:p-7">
             {/* 4-Way Sliding Portal Switcher: Login | Sign Up | Staff | Admin */}
             <div
               role="tablist"
               aria-label="Account portal mode"
-              className="mt-5 grid grid-cols-4 gap-1 rounded-2xl border border-indigo-200/70 bg-slate-100/75 p-1 backdrop-blur-md"
+              className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1.5"
             >
               {TAB_ORDER.map((tabId) => {
                 const item = PORTAL_META[tabId];
@@ -2934,25 +2960,28 @@ export function LoginGatewayPage() {
         <div className="relative">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-2 rounded-full bg-gradient-to-tr from-violet-500/35 via-cyan-400/30 to-pink-500/35 blur-lg"
+            className="pointer-events-none absolute -inset-2.5 rounded-3xl bg-gradient-to-tr from-amber-400/40 via-sky-400/35 to-fuchsia-500/40 blur-xl"
           />
-          <img
-            src="/assets/aistudio/icon-512_df41b7dd.png"
-            alt="AM Designs & Online Service Centre Logo"
-            className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-full bg-[#060c1b] object-contain p-1 shadow-xl shadow-indigo-500/30 ring-4 ring-white/90"
-          />
+          <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl bg-white/95 p-2.5 shadow-xl shadow-indigo-500/20 ring-4 ring-white/95 sm:h-28 sm:w-28">
+            <img
+              src="/assets/am-logo-transparent.png"
+              alt="AM Designs & Online Service Centre Logo"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain"
+            />
+          </div>
         </div>
-        <h1 className="font-display mt-3.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl [text-wrap:balance]">
-          <span className="bg-gradient-to-r from-blue-800 via-indigo-700 to-rose-700 bg-clip-text text-transparent">
+        <h1 className="font-display mt-4 text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl [text-wrap:balance]">
+          <span className="bg-gradient-to-r from-indigo-700 via-blue-700 to-rose-600 bg-clip-text text-transparent">
             {BUSINESS_INFO.name}
           </span>
         </h1>
-        <p className="mt-1 text-xs font-medium tracking-wide text-slate-600">
+        <p className="mt-1 text-xs font-semibold tracking-wide text-slate-600">
           <span>Punalvasal, Thanjavur</span>
           <span aria-hidden="true" className="mx-2 text-slate-400">
             ·
           </span>
-          <span>e-Sevai &amp; Print Studio</span>
+          <span>Admin, Staff &amp; Customer Portal</span>
         </p>
       </div>
 

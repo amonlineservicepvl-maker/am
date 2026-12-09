@@ -10,6 +10,7 @@ import {
   Droplets,
   FileText,
   GraduationCap,
+  History,
   Lock,
   Mail,
   MapPin,
@@ -25,12 +26,6 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
-import {
-  formatDayBoxParts,
-  getAttendanceCycleRange,
-  getCycleMonthForDate,
-  isDateInAttendanceCycle,
-} from '../utils/attendanceCycle';
 import {
   downloadPrintablePayslipHtml,
   formatInr,
@@ -51,8 +46,11 @@ import {
   type StaffEmployeeProfile,
   type StaffPayslipRecord,
 } from '../utils/shopWorkspaceApi';
+import {
+  MonthlyAttendanceCalendar,
+  computeCalendarMonthStats,
+} from './MonthlyAttendanceCalendar';
 import { PayslipPrintModal } from './PayslipPrintModal';
-import { AnimatedCounter } from './MotionPrimitives';
 
 const BLOOD_GROUPS = ['', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] as const;
 
@@ -99,26 +97,6 @@ function getInitials(name: string): string {
   return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
 }
 
-interface MonthBoxDay {
-  dateStr: string;
-  dayNum: string;
-  monthShort: string;
-  weekdayLabel: string;
-}
-
-function buildCycleBoxDays(cycleMonth: string): MonthBoxDay[] {
-  const { days } = getAttendanceCycleRange(cycleMonth);
-  return days.map((dateStr) => {
-    const parts = formatDayBoxParts(dateStr);
-    return {
-      dateStr,
-      dayNum: parts.dayNum,
-      monthShort: parts.monthShort,
-      weekdayLabel: parts.weekdayShort,
-    };
-  });
-}
-
 function getStatusBadgeClasses(status: AttendanceStatus): string {
   if (status === 'Present') {
     return 'bg-emerald-600 text-white';
@@ -145,6 +123,22 @@ function getStatusBoxSurfaceClasses(status: AttendanceStatus): string {
   return 'border-purple-400 bg-purple-50/90 text-purple-950';
 }
 
+function formatAuditTimestamp(iso: string): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return iso;
+  }
+}
+
 export function StaffAttendancePayslipSection() {
   const { isStaff, shopBearerToken, shopAdminUsername, shopStaffFullName } =
     useShopAuth();
@@ -154,7 +148,7 @@ export function StaffAttendancePayslipSection() {
     new Date().toISOString().slice(0, 10)
   );
   const [selectedMonth, setSelectedMonth] = useState(() =>
-    getCycleMonthForDate(new Date().toISOString().slice(0, 10))
+    new Date().toISOString().slice(0, 7)
   );
   const [staffProfile, setStaffProfile] = useState<StaffEmployeeProfile | null>(null);
   const [attendance, setAttendance] = useState<StaffAttendanceRecord[]>([]);
@@ -272,7 +266,7 @@ export function StaffAttendancePayslipSection() {
       });
 
       if (data.todayIst) {
-        setSelectedMonth((prev) => prev || getCycleMonthForDate(data.todayIst));
+        setSelectedMonth((prev) => prev || data.todayIst.slice(0, 7));
       }
     } catch (err) {
       const staffKey = (shopAdminUsername || '').toLowerCase();
@@ -317,44 +311,15 @@ export function StaffAttendancePayslipSection() {
     return map;
   }, [attendance]);
 
-  const cycleRange = useMemo(
-    () => getAttendanceCycleRange(selectedMonth),
-    [selectedMonth]
-  );
-
-  const monthBoxDays = useMemo(
-    () => buildCycleBoxDays(selectedMonth),
-    [selectedMonth]
-  );
-
   const monthAttendance = useMemo(
-    () => attendance.filter((rec) => isDateInAttendanceCycle(rec.date, selectedMonth)),
+    () => attendance.filter((rec) => rec.date.startsWith(`${selectedMonth}-`)),
     [attendance, selectedMonth]
   );
 
-  const monthStats = useMemo(() => {
-    let present = 0;
-    let halfDay = 0;
-    let absent = 0;
-    let leave = 0;
-    for (const rec of monthAttendance) {
-      if (rec.status === 'Present') present += 1;
-      else if (rec.status === 'Half Day') halfDay += 1;
-      else if (rec.status === 'Absent') absent += 1;
-      else leave += 1;
-    }
-    const effectivePresent = present + halfDay * 0.5;
-    const total = monthAttendance.length;
-    const rate = total > 0 ? Math.round((effectivePresent / total) * 100) : 0;
-    return {
-      present,
-      halfDay,
-      absent,
-      leave,
-      total,
-      rate,
-    };
-  }, [monthAttendance]);
+  const monthStats = useMemo(
+    () => computeCalendarMonthStats(attendance, selectedMonth, todayIst),
+    [attendance, selectedMonth, todayIst]
+  );
 
   if (!isStaff || !shopBearerToken) return null;
 
@@ -404,17 +369,7 @@ export function StaffAttendancePayslipSection() {
     }
   };
 
-  const handleCycleDayBox = (
-    targetDate: string,
-    currentRec?: StaffAttendanceRecord
-  ) => {
-    if (targetDate > todayIst) return;
-    setSelectedDate(targetDate);
-    if (currentRec) {
-      return;
-    }
-    void handleMarkDateStatus(targetDate, 'Present');
-  };
+
 
   const handlePhotoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -477,7 +432,6 @@ export function StaffAttendancePayslipSection() {
 
   const displayName =
     staffProfile?.fullName || shopStaffFullName || shopAdminUsername || 'Staff';
-  const isDateLocked = Boolean(selectedDateRecord);
   const hasSavedProfile = Boolean(
     staffProfile?.photoDataUrl ||
       staffProfile?.profileUpdatedAt ||
@@ -524,28 +478,16 @@ export function StaffAttendancePayslipSection() {
               {displayName} — Attendance &amp; Pay Slips
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Attendance month cycle:{' '}
-              <strong className="font-semibold text-blue-800">{cycleRange.rangeLabel}</strong>{' '}
-              (20th to 20th · {cycleRange.totalDays} days). Mark{' '}
-              <strong className="text-emerald-700">Present</strong> or{' '}
-              <strong className="text-rose-700">Absent</strong> once per date — entries lock immediately after submission.
+              Mark <strong className="text-emerald-700">Present</strong> or{' '}
+              <strong className="text-rose-700">Absent</strong> once per day on the monthly calendar.
+              Submitted attendance locks immediately — only Admin can edit or record corrections.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <label
-              htmlFor="staff-month-filter"
-              className="text-xs font-bold text-slate-600"
-            >
-              Cycle Month
-            </label>
-            <input
-              id="staff-month-filter"
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-slate-200 bg-white/90 px-3 py-1.5 text-xs font-bold tabular-nums text-slate-900 shadow-2xs focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-100"
-            />
+            <span className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-xs font-bold tabular-nums text-indigo-900">
+              {formatMonthLabel(selectedMonth)} · {monthStats.attendancePercent}%
+            </span>
             <button
               type="button"
               disabled={loading}
@@ -568,7 +510,7 @@ export function StaffAttendancePayslipSection() {
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-1.5 text-xs font-bold text-emerald-900 transition-colors hover:bg-emerald-600 hover:text-white whitespace-nowrap"
           >
             <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Attendance ({cycleRange.shortRangeLabel})</span>
+            <span>Attendance Calendar ({formatMonthLabel(selectedMonth)})</span>
           </a>
           <a
             href="#staff-payslips"
@@ -1013,532 +955,463 @@ export function StaffAttendancePayslipSection() {
           )}
         </div>
 
-        {/* Row 1: Today Quick Attendance Box + Salary Pay Slips */}
-        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left: Today's Quick Box Card */}
-          <div className="glass-apple overflow-hidden rounded-3xl shadow-sm lg:col-span-6">
+        {/* Row 1: Modern Monthly Attendance Calendar + Daily Submission / Lock & Audit Inspector */}
+        <div
+          id="staff-attendance-sheet"
+          className="mt-8 scroll-mt-24 grid grid-cols-1 gap-6 lg:grid-cols-12"
+        >
+          {/* Left 8 Cols: Modern Monthly Calendar */}
+          <div className="glass-apple overflow-hidden rounded-3xl shadow-sm lg:col-span-8">
             <div
-              className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500"
+              className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600"
               aria-hidden="true"
             />
             <div className="p-5 sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Clock className="h-4.5 w-4.5 text-emerald-700" aria-hidden="true" />
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Selected Day Box · {activeDate}
-                </h3>
-              </div>
+              <MonthlyAttendanceCalendar
+                mode="staff"
+                yearMonth={selectedMonth}
+                onChangeYearMonth={(nextMonth) => {
+                  setSelectedMonth(nextMonth);
+                  if (nextMonth === todayIst.slice(0, 7)) {
+                    setSelectedDate(todayIst);
+                  } else {
+                    setSelectedDate(`${nextMonth}-01`);
+                  }
+                }}
+                records={attendance}
+                todayIst={todayIst}
+                selectedDate={activeDate}
+                onSelectDate={(dateStr) => {
+                  setSelectedDate(dateStr);
+                  setError(null);
+                }}
+                busyDate={submittingDate}
+              />
+            </div>
+          </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  aria-label="Attendance date"
-                  type="date"
-                  max={todayIst}
-                  value={activeDate}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSelectedDate(val);
-                    if (val) setSelectedMonth(getCycleMonthForDate(val));
-                  }}
-                  className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-900 focus:border-emerald-700 focus:outline-none"
-                />
+          {/* Right 4 Cols: Selected Day Action, Permanent Lock & Admin Correction History */}
+          <div className="glass-apple overflow-hidden rounded-3xl shadow-sm lg:col-span-4">
+            <div
+              className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600"
+              aria-hidden="true"
+            />
+            <div className="p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4.5 w-4.5 text-emerald-700" aria-hidden="true" />
+                  <div>
+                    <h3 className="font-display text-base font-extrabold text-slate-950">
+                      Daily Attendance
+                    </h3>
+                    <p className="font-mono text-xs font-bold tabular-nums text-indigo-700">
+                      {activeDate}
+                      {activeDate === todayIst ? ' · Today' : ''}
+                    </p>
+                  </div>
+                </div>
+
                 {activeDate !== todayIst && (
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedDate(todayIst);
-                      setSelectedMonth(getCycleMonthForDate(todayIst));
+                      setSelectedMonth(todayIst.slice(0, 7));
                     }}
-                    className="min-h-[36px] rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                    className="inline-flex h-8 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100 whitespace-nowrap"
                   >
-                    Today
+                    Jump to Today
                   </button>
                 )}
               </div>
-            </div>
 
-            {selectedDateRecord ? (
-              <div
-                className={`mt-4 rounded-xl border p-4 text-xs ${getStatusBoxSurfaceClasses(
-                  selectedDateRecord.status
-                )}`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${getStatusBadgeClasses(
-                        selectedDateRecord.status
-                      )}`}
-                    >
-                      {selectedDateRecord.status === 'Present' ? (
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      ) : selectedDateRecord.status === 'Absent' ? (
-                        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      ) : null}
-                      <span>{selectedDateRecord.status.toUpperCase()}</span>
-                    </span>
-                    <span className="font-mono font-bold tabular-nums">
-                      {selectedDateRecord.date}
-                    </span>
+              {selectedDateRecord ? (
+                <div className="mt-4 space-y-3.5">
+                  <div
+                    className={`rounded-2xl border p-4 text-xs ${getStatusBoxSurfaceClasses(
+                      selectedDateRecord.status
+                    )}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold ${getStatusBadgeClasses(
+                          selectedDateRecord.status
+                        )}`}
+                      >
+                        {selectedDateRecord.status === 'Present' ? (
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : selectedDateRecord.status === 'Absent' ? (
+                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : null}
+                        <span>{selectedDateRecord.status.toUpperCase()}</span>
+                      </span>
+                      <span className="font-semibold">
+                        {selectedDateRecord.markedBy === 'admin'
+                          ? 'Updated by Admin'
+                          : 'Submitted by Staff'}
+                      </span>
+                    </div>
+
+                    {(selectedDateRecord.checkInTime || selectedDateRecord.checkOutTime) && (
+                      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-current/15 pt-2.5">
+                        <div>
+                          <span className="block text-[10px] font-semibold opacity-75">
+                            Check-In
+                          </span>
+                          <span className="font-mono font-bold tabular-nums">
+                            {selectedDateRecord.checkInTime || '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold opacity-75">
+                            Check-Out
+                          </span>
+                          <span className="font-mono font-bold tabular-nums">
+                            {selectedDateRecord.checkOutTime || '—'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {selectedDateRecord.notes && (
+                      <p className="mt-2.5 border-t border-current/15 pt-2 text-[11px] font-medium">
+                        Note: {selectedDateRecord.notes}
+                      </p>
+                    )}
                   </div>
-                  <span className="font-semibold">
-                    {selectedDateRecord.markedBy === 'admin'
-                      ? 'Finalized by Admin'
-                      : 'Saved by Staff'}
-                  </span>
+
+                  {/* Permanent Staff Lock Banner */}
+                  <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50/95 px-3.5 py-3 text-xs text-amber-950">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                    <div>
+                      <p className="font-bold text-amber-950">
+                        Attendance Locked for {activeDate}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-amber-900">
+                        Staff can submit attendance only once per day. Contact Admin if any correction is required.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Admin Correction Audit History */}
+                  {selectedDateRecord.auditHistory &&
+                    selectedDateRecord.auditHistory.length > 0 && (
+                      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5">
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+                          <History className="h-3.5 w-3.5 text-indigo-700" aria-hidden="true" />
+                          <span>
+                            Admin Correction History ({selectedDateRecord.auditHistory.length})
+                          </span>
+                        </div>
+                        <div className="mt-2.5 space-y-2">
+                          {selectedDateRecord.auditHistory
+                            .slice()
+                            .reverse()
+                            .map((entry, idx) => (
+                              <div
+                                key={`${entry.correctedAt}-${idx}`}
+                                className="rounded-xl border border-indigo-200/80 bg-white px-3 py-2 text-[11px]"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-slate-900">
+                                  <span>
+                                    {entry.previousStatus} →{' '}
+                                    <span className="text-indigo-700">{entry.newStatus}</span>
+                                  </span>
+                                  <span className="font-mono text-[10px] font-semibold text-slate-500">
+                                    {formatAuditTimestamp(entry.correctedAt)}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-slate-600">
+                                  By <strong className="text-slate-800">{entry.correctedBy}</strong>
+                                  {entry.reason ? ` · ${entry.reason}` : ''}
+                                </p>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
                 </div>
-
-                {(selectedDateRecord.status === 'Present' ||
-                  selectedDateRecord.status === 'Half Day') && (
-                  <div className="mt-3 grid grid-cols-2 gap-3 border-t border-current/15 pt-2.5">
-                    <div>
-                      <span className="block text-[11px] opacity-75">Check-In</span>
-                      <span className="font-mono font-bold tabular-nums">
-                        {selectedDateRecord.checkInTime || '—'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[11px] opacity-75">Check-Out</span>
-                      <span className="font-mono font-bold tabular-nums">
-                        {selectedDateRecord.checkOutTime || 'Not checked out'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white p-3.5 text-xs text-slate-600">
-                No entry marked yet for{' '}
-                <strong className="font-mono tabular-nums text-slate-900">
-                  {activeDate}
-                </strong>
-                . Click the <strong className="text-emerald-700">Present</strong> or{' '}
-                <strong className="text-rose-700">Absent</strong> box below.
-              </div>
-            )}
-
-            <div className="mt-4 space-y-3">
-              <div>
-                <label
-                  htmlFor="staff-duty-notes"
-                  className="block text-[11px] font-semibold text-slate-700"
-                >
-                  Shift / Leave Note (Optional — enter before submitting)
-                </label>
-                <input
-                  id="staff-duty-notes"
-                  type="text"
-                  disabled={isDateLocked}
-                  value={dutyNotes}
-                  onChange={(e) => setDutyNotes(e.target.value)}
-                  placeholder={
-                    isDateLocked
-                      ? 'Entry locked — contact Admin for corrections'
-                      : 'e.g., Morning counter shift OR Leave reason'
-                  }
-                  className="mt-1 block min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                />
-              </div>
-
-              {isDateLocked ? (
-                <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50/95 px-3.5 py-3 text-xs font-medium text-amber-950">
-                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                  <div>
-                    <p className="font-bold text-amber-950">
-                      Attendance Permanently Locked for {activeDate} ({selectedDateRecord?.status})
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-amber-900">
-                      {selectedDateRecord?.markedBy === 'admin'
-                        ? 'Finalized or corrected by Admin. Staff cannot modify or resubmit this date.'
-                        : 'You have already submitted attendance for this date. Only Admin can edit or correct locked entries.'}
-                    </p>
-                  </div>
+              ) : activeDate > todayIst ? (
+                <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                  <p className="font-bold text-slate-900">Upcoming Date ({activeDate})</p>
+                  <p className="mt-1">
+                    Attendance cannot be marked for future dates. Select today ({todayIst}) or an unmarked date to submit.
+                  </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={submittingDate === activeDate}
-                    onClick={() => void handleMarkDateStatus(activeDate, 'Present')}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-emerald-500 bg-emerald-50 px-3 py-2 text-xs sm:text-sm font-bold text-emerald-900 transition-all hover:bg-emerald-600 hover:text-white disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Present</span>
-                  </button>
+                <div className="mt-4 space-y-3.5">
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5 text-xs text-slate-700">
+                    <p className="font-bold text-slate-900">
+                      Not Marked for <span className="font-mono tabular-nums">{activeDate}</span>
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      Choose <strong>Present</strong> or <strong>Absent</strong> once. After submission, this date is permanently locked.
+                    </p>
+                  </div>
 
-                  <button
-                    type="button"
-                    disabled={submittingDate === activeDate}
-                    onClick={() => void handleMarkDateStatus(activeDate, 'Absent')}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-rose-500 bg-rose-50 px-3 py-2 text-xs sm:text-sm font-bold text-rose-900 transition-all hover:bg-rose-600 hover:text-white disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Absent</span>
-                  </button>
+                  <div>
+                    <label
+                      htmlFor="staff-duty-notes"
+                      className="block text-[11px] font-bold text-slate-700"
+                    >
+                      Shift / Leave Note (Optional)
+                    </label>
+                    <input
+                      id="staff-duty-notes"
+                      type="text"
+                      value={dutyNotes}
+                      onChange={(e) => setDutyNotes(e.target.value)}
+                      placeholder="e.g., Morning shift or leave reason"
+                      className="mt-1 block min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                    />
+                  </div>
 
-                  <button
-                    type="button"
-                    disabled={submittingDate === activeDate}
-                    onClick={() => void handleMarkDateStatus(activeDate, 'Half Day')}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-amber-400 bg-amber-50 px-3 py-2 text-xs sm:text-sm font-bold text-amber-900 transition-all hover:bg-amber-500 hover:text-white disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <span>Half Day</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={submittingDate === activeDate}
+                      onClick={() => void handleMarkDateStatus(activeDate, 'Present')}
+                      className="inline-flex min-h-[50px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Mark Present</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={submittingDate === activeDate}
+                      onClick={() => void handleMarkDateStatus(activeDate, 'Absent')}
+                      className="inline-flex min-h-[50px] items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-rose-700 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Mark Absent</span>
+                    </button>
+                  </div>
+
+                  <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                    <span>One-time submission per date. Only Admin can edit later.</span>
+                  </p>
                 </div>
               )}
             </div>
+          </div>
+        </div>
+
+        {/* Row 2: Monthly Recorded Attendance Log + My Salary & Pay Slips */}
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Monthly Recorded Attendance Log */}
+          <div className="glass-apple overflow-hidden rounded-3xl shadow-sm lg:col-span-6">
+            <div
+              className="h-1.5 w-full bg-gradient-to-r from-teal-500 via-cyan-500 to-blue-600"
+              aria-hidden="true"
+            />
+            <div className="p-5 sm:p-6">
+              <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <CalendarDays className="h-4.5 w-4.5 text-emerald-700" aria-hidden="true" />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      {formatMonthLabel(selectedMonth)} Attendance Log
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Saved permanently in Firestore with lock &amp; Admin audit trail.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-bold tabular-nums text-slate-600">
+                  {monthAttendance.length} records
+                </span>
+              </div>
+
+              {monthAttendance.length === 0 ? (
+                <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center">
+                  <CalendarDays className="mx-auto h-7 w-7 text-slate-400" aria-hidden="true" />
+                  <p className="mt-2.5 text-sm font-semibold text-slate-800">
+                    No attendance recorded in {formatMonthLabel(selectedMonth)}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Click any date on the calendar above to mark Present or Absent.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 max-h-[340px] overflow-y-auto pr-1">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2 pr-2 font-semibold">Date</th>
+                        <th className="py-2 px-2 font-semibold">Status</th>
+                        <th className="py-2 px-2 font-semibold">In / Out</th>
+                        <th className="py-2 pl-2 font-semibold">Source / Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {monthAttendance.map((rec) => {
+                        const auditCount = rec.auditHistory?.length ?? 0;
+                        return (
+                          <tr
+                            key={rec.id}
+                            onClick={() => setSelectedDate(rec.date)}
+                            className={`cursor-pointer hover:bg-indigo-50/50 ${
+                              rec.date === activeDate ? 'bg-indigo-50/70' : ''
+                            }`}
+                          >
+                            <td className="py-2.5 pr-2 font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                              {rec.date}
+                            </td>
+                            <td className="py-2.5 px-2 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold ${getStatusBadgeClasses(
+                                  rec.status
+                                )}`}
+                              >
+                                {rec.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                              {rec.checkInTime || '—'} / {rec.checkOutTime || '—'}
+                            </td>
+                            <td className="py-2.5 pl-2 text-slate-600">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  {rec.notes ||
+                                    (rec.markedBy === 'admin' ? 'Admin entry' : 'Staff submitted')}
+                                </span>
+                                {auditCount > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 whitespace-nowrap">
+                                    <History className="h-2.5 w-2.5" aria-hidden="true" />
+                                    {auditCount} edit{auditCount > 1 ? 's' : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Right: Salary & Downloadable Pay Slips */}
-          <div id="staff-payslips" className="glass-apple scroll-mt-24 overflow-hidden rounded-3xl shadow-sm lg:col-span-6">
+          <div
+            id="staff-payslips"
+            className="glass-apple scroll-mt-24 overflow-hidden rounded-3xl shadow-sm lg:col-span-6"
+          >
             <div
               className="h-1.5 w-full bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-500"
               aria-hidden="true"
             />
             <div className="p-5 sm:p-6">
-            <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
-              <div className="flex items-center gap-2">
-                <FileText className="h-4.5 w-4.5 text-blue-700" aria-hidden="true" />
-                <div>
-                  <h3 className="font-display text-base font-bold text-slate-900">
-                    My Salary &amp; Pay Slips
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Download monthly pay slips issued by Admin.
+              <div className="flex items-center justify-between border-b border-slate-200/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4.5 w-4.5 text-blue-700" aria-hidden="true" />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      My Salary &amp; Pay Slips
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Download monthly pay slips issued by Admin.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold tabular-nums text-slate-500">
+                  {payslips.length} {payslips.length === 1 ? 'slip' : 'slips'}
+                </span>
+              </div>
+
+              {loading ? (
+                <div className="mt-4 space-y-3">
+                  <div className="h-24 rounded-xl bg-slate-100" />
+                  <div className="h-24 rounded-xl bg-slate-100" />
+                </div>
+              ) : payslips.length === 0 ? (
+                <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center">
+                  <Briefcase
+                    className="mx-auto h-7 w-7 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <p className="mt-2.5 text-sm font-semibold text-slate-800">
+                    No salary pay slips issued yet
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Once Admin enters your salary in the Admin Portal, your printable pay
+                    slip will appear right here for download.
                   </p>
                 </div>
-              </div>
-              <span className="text-xs font-semibold tabular-nums text-slate-500">
-                {payslips.length} {payslips.length === 1 ? 'slip' : 'slips'}
-              </span>
-            </div>
-
-            {loading ? (
-              <div className="mt-4 space-y-3">
-                <div className="h-24 rounded-xl bg-slate-100" />
-                <div className="h-24 rounded-xl bg-slate-100" />
-              </div>
-            ) : payslips.length === 0 ? (
-              <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center">
-                <Briefcase
-                  className="mx-auto h-7 w-7 text-slate-400"
-                  aria-hidden="true"
-                />
-                <p className="mt-2.5 text-sm font-semibold text-slate-800">
-                  No salary pay slips issued yet
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Once Admin enters your salary in the Admin Portal, your printable pay
-                  slip will appear right here for download.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 max-h-[320px] space-y-3.5 overflow-y-auto pr-1">
-                {payslips.map((slip) => (
-                  <div
-                    key={slip.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-blue-700">
-                          {formatMonthLabel(slip.month)} · #{slip.payslipNo}
-                        </p>
-                        <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-950">
-                          ₹{formatInr(slip.netSalary)}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-xs font-bold ${
-                          slip.paymentStatus === 'Paid'
-                            ? 'text-emerald-700'
-                            : 'text-amber-700'
-                        }`}
-                      >
-                        {slip.paymentStatus} · {slip.paymentDate}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-600">
-                      <div>
-                        <span className="block text-slate-400">Basic + Bonus</span>
-                        <span className="font-semibold tabular-nums text-slate-900">
-                          ₹{formatInr(slip.basicSalary + slip.bonusAllowance)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-slate-400">Deductions</span>
-                        <span className="font-semibold tabular-nums text-rose-700">
-                          - ₹{formatInr(slip.deductions)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-slate-400">Worked Days</span>
-                        <span className="font-semibold tabular-nums text-slate-900">
-                          {slip.workedDays} / {slip.totalWorkingDays}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-3.5 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewPayslip(slip)}
-                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                      >
-                        <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>View &amp; Print</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => downloadPrintablePayslipHtml(slip)}
-                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-                      >
-                        <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Download Pay Slip</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            </div>
-          </div>
-        </div>
-
-        {/* Row 2: Full-Width Box-by-Box Monthly Attendance Sheet (20th Prev Month to 20th Current Month) */}
-        <div id="staff-attendance-sheet" className="glass-apple mt-8 scroll-mt-24 overflow-hidden rounded-3xl shadow-sm">
-          <div
-            className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-violet-600 via-pink-500 to-orange-500"
-            aria-hidden="true"
-          />
-          <div className="p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-4">
-            <div className="flex items-center gap-2.5">
-              <CalendarDays className="h-5 w-5 text-blue-700" aria-hidden="true" />
-              <div>
-                <h3 className="font-display text-lg font-bold text-slate-950">
-                  Attendance Box Sheet · {formatMonthLabel(selectedMonth)}
-                </h3>
-                <p className="text-xs text-slate-600">
-                  Cycle: <strong className="text-blue-800">{cycleRange.rangeLabel}</strong>{' '}
-                  (20th to 20th). Click <strong>P</strong> (Green = Present),{' '}
-                  <strong>A</strong> (Red = Absent), or <strong>H</strong> (Half Day) inside any day box.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-xs font-bold tabular-nums">
-              <span className="text-emerald-700">{monthStats.present} Present</span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="text-rose-700">{monthStats.absent} Absent</span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="text-amber-700">{monthStats.halfDay} Half</span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="text-blue-800">{monthStats.rate}% Rate</span>
-            </div>
-          </div>
-
-          {/* 4 Box Summary Tiles */}
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 to-white p-3.5 shadow-2xs">
-              <p className="text-[11px] font-semibold text-emerald-900">
-                Present Boxes (Green)
-              </p>
-              <p className="mt-0.5 font-display text-2xl font-extrabold tabular-nums text-emerald-700">
-                <AnimatedCounter value={monthStats.present} />
-              </p>
-            </div>
-            <div className="rounded-2xl border border-rose-200/90 bg-gradient-to-br from-rose-50/90 to-white p-3.5 shadow-2xs">
-              <p className="text-[11px] font-semibold text-rose-900">
-                Absent Boxes (Red)
-              </p>
-              <p className="mt-0.5 font-display text-2xl font-extrabold tabular-nums text-rose-700">
-                <AnimatedCounter value={monthStats.absent} />
-              </p>
-            </div>
-            <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 to-white p-3.5 shadow-2xs">
-              <p className="text-[11px] font-semibold text-amber-900">
-                Half Day Boxes (Amber)
-              </p>
-              <p className="mt-0.5 font-display text-2xl font-extrabold tabular-nums text-amber-700">
-                <AnimatedCounter value={monthStats.halfDay} />
-              </p>
-            </div>
-            <div className="rounded-2xl border border-purple-200/90 bg-gradient-to-br from-purple-50/90 to-white p-3.5 shadow-2xs">
-              <p className="text-[11px] font-semibold text-purple-900">Leave Days</p>
-              <p className="mt-0.5 font-display text-2xl font-extrabold tabular-nums text-purple-700">
-                <AnimatedCounter value={monthStats.leave} />
-              </p>
-            </div>
-          </div>
-
-          {/* Box-by-Box Day Grid */}
-          <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7">
-            {monthBoxDays.map((day) => {
-              const rec = attendanceByDate.get(day.dateStr);
-              const isFuture = day.dateStr > todayIst;
-              const isToday = day.dateStr === todayIst;
-              const isSelected = day.dateStr === activeDate;
-              const isDayLocked = Boolean(rec);
-              const isBusy = submittingDate === day.dateStr;
-
-              const boxStyle = rec
-                ? getStatusBoxSurfaceClasses(rec.status)
-                : isFuture
-                  ? 'border-slate-200/70 bg-slate-50/70 text-slate-400'
-                  : 'border-slate-200 bg-white text-slate-800 hover:border-blue-300';
-
-              return (
-                <div
-                  key={day.dateStr}
-                  className={`flex flex-col justify-between rounded-xl border-2 p-2.5 transition-all ${boxStyle} ${
-                    isSelected ? 'ring-2 ring-blue-600 ring-offset-1' : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    disabled={isFuture || isBusy}
-                    onClick={() =>
-                      isDayLocked
-                        ? setSelectedDate(day.dateStr)
-                        : handleCycleDayBox(day.dateStr, rec)
-                    }
-                    title={
-                      isFuture
-                        ? 'Future date'
-                        : isDayLocked
-                          ? `Locked (${rec?.status}) — Contact Admin for changes`
-                          : `Click to mark Present for ${day.dateStr}`
-                    }
-                    className="flex w-full items-center justify-between gap-1 text-left disabled:cursor-default"
-                  >
-                    <span className="font-mono text-xs font-bold tabular-nums">
-                      {day.dayNum} {day.monthShort} · {day.weekdayLabel}
-                    </span>
-                    {isDayLocked ? (
-                      <Lock className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
-                    ) : isToday ? (
-                      <span className="text-[10px] font-bold text-blue-700">Today</span>
-                    ) : null}
-                  </button>
-
-                  {/* Status Readout */}
-                  <div className="my-2 min-h-[20px]">
-                    {rec ? (
-                      <div className="flex items-center justify-between gap-1">
+              ) : (
+                <div className="mt-4 max-h-[340px] space-y-3.5 overflow-y-auto pr-1">
+                  {payslips.map((slip) => (
+                    <div
+                      key={slip.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-blue-700">
+                            {formatMonthLabel(slip.month)} · #{slip.payslipNo}
+                          </p>
+                          <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-950">
+                            ₹{formatInr(slip.netSalary)}
+                          </p>
+                        </div>
                         <span
-                          className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${getStatusBadgeClasses(
-                            rec.status
-                          )}`}
+                          className={`text-xs font-bold ${
+                            slip.paymentStatus === 'Paid'
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
+                          }`}
                         >
-                          {rec.status}
+                          {slip.paymentStatus} · {slip.paymentDate}
                         </span>
-                        {rec.checkInTime && (
-                          <span className="font-mono text-[10px] font-semibold tabular-nums opacity-75">
-                            {rec.checkInTime.replace(' AM', 'a').replace(' PM', 'p')}
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200/80 pt-2.5 text-[11px] text-slate-600">
+                        <div>
+                          <span className="block text-slate-400">Basic + Bonus</span>
+                          <span className="font-semibold tabular-nums text-slate-900">
+                            ₹{formatInr(slip.basicSalary + slip.bonusAllowance)}
                           </span>
-                        )}
+                        </div>
+                        <div>
+                          <span className="block text-slate-400">Deductions</span>
+                          <span className="font-semibold tabular-nums text-rose-700">
+                            - ₹{formatInr(slip.deductions)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-slate-400">Worked Days</span>
+                          <span className="font-semibold tabular-nums text-slate-900">
+                            {slip.workedDays} / {slip.totalWorkingDays}
+                          </span>
+                        </div>
                       </div>
-                    ) : (
-                      <span className="text-[11px] font-medium opacity-65">
-                        {isFuture ? 'Upcoming' : 'Not marked'}
-                      </span>
-                    )}
-                  </div>
 
-                  {/* Direct Clickable P / A / H Boxes ONLY when date is not yet submitted */}
-                  {!isFuture && !isDayLocked ? (
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleMarkDateStatus(day.dateStr, 'Present')}
-                        aria-label={`Mark ${day.dateStr} Present`}
-                        className="min-h-[30px] rounded-md border border-emerald-300 bg-white text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-600 hover:text-white disabled:opacity-50"
-                      >
-                        P
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleMarkDateStatus(day.dateStr, 'Absent')}
-                        aria-label={`Mark ${day.dateStr} Absent`}
-                        className="min-h-[30px] rounded-md border border-rose-300 bg-white text-[11px] font-bold text-rose-800 transition-colors hover:bg-rose-600 hover:text-white disabled:opacity-50"
-                      >
-                        A
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleMarkDateStatus(day.dateStr, 'Half Day')}
-                        aria-label={`Mark ${day.dateStr} Half Day`}
-                        className="min-h-[30px] rounded-md border border-amber-300 bg-white text-[11px] font-bold text-amber-800 transition-colors hover:bg-amber-500 hover:text-white disabled:opacity-50"
-                      >
-                        H
-                      </button>
-                    </div>
-                  ) : isDayLocked ? (
-                    <div className="flex items-center justify-between gap-1 border-t border-current/15 pt-1.5 text-[10px] font-bold opacity-80">
-                      <span className="inline-flex items-center gap-1">
-                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                        <span>Locked</span>
-                      </span>
-                      <span>{rec?.markedBy === 'admin' ? 'Admin' : 'Submitted'}</span>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Recorded Attendance Log Table */}
-          {monthAttendance.length > 0 && (
-            <div className="mt-6 overflow-x-auto border-t border-slate-200 pt-4">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-2 font-semibold">Date</th>
-                    <th className="py-2 px-2 font-semibold">Status</th>
-                    <th className="py-2 px-2 font-semibold">In / Out</th>
-                    <th className="py-2 pl-2 font-semibold">Notes</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {monthAttendance.map((rec) => (
-                    <tr key={rec.id} className="hover:bg-slate-50/80">
-                      <td className="py-2.5 pr-2 font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                        {rec.date}
-                      </td>
-                      <td className="py-2.5 px-2 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold ${getStatusBadgeClasses(
-                            rec.status
-                          )}`}
+                      <div className="mt-3.5 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPayslip(slip)}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
                         >
-                          {rec.status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                        {rec.checkInTime || '—'} / {rec.checkOutTime || '—'}
-                      </td>
-                      <td className="py-2.5 pl-2 text-slate-600">
-                        {rec.notes || (rec.markedBy === 'admin' ? 'Admin entry' : '—')}
-                      </td>
-                    </tr>
+                          <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>View &amp; Print</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadPrintablePayslipHtml(slip)}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Download Pay Slip</span>
+                        </button>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              )}
             </div>
-          )}
           </div>
         </div>
       </div>
