@@ -151,7 +151,7 @@ export function HeroSection() {
                 className="glass-surface inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-indigo-200/80 px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-xs transition-colors duration-200 hover:border-violet-300 hover:bg-white whitespace-nowrap shrink-0"
               >
                 <Phone className="h-4 w-4 text-violet-700 shrink-0" aria-hidden="true" />
-                <span className="tabular-nums">Call 63743 42173</span>
+                <span className="tabular-nums">Call {BUSINESS_INFO.phones[0].display}</span>
               </motion.a>
 
               <motion.a
@@ -166,7 +166,7 @@ export function HeroSection() {
                 className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-600/20 transition-shadow duration-200 hover:shadow-lg hover:shadow-cyan-500/25 whitespace-nowrap shrink-0"
               >
                 <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="tabular-nums">WhatsApp 80987 68727</span>
+                <span className="tabular-nums">WhatsApp {BUSINESS_INFO.phones[1].display}</span>
               </motion.a>
             </motion.div>
 

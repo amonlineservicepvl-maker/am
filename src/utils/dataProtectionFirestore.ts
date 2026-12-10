@@ -74,10 +74,11 @@ export interface ProtectedCollectionMeta {
   name: string;
   label: string;
   archiveable: boolean;
-  category: 'billing' | 'settlement' | 'operations' | 'staff' | 'customers';
+  category: 'admin' | 'billing' | 'settlement' | 'operations' | 'staff' | 'customers';
 }
 
 export const PROTECTED_COLLECTIONS: ProtectedCollectionMeta[] = [
+  { name: 'admin_settings', label: 'Admin Profile & Settings', archiveable: false, category: 'admin' },
   { name: 'bills', label: 'Bills & Estimates', archiveable: true, category: 'billing' },
   { name: 'bill_sequences', label: 'Bill Sequence Counter', archiveable: false, category: 'billing' },
   { name: 'bill_payments', label: 'Verified Bill Payments', archiveable: false, category: 'billing' },
@@ -93,7 +94,7 @@ export const PROTECTED_COLLECTIONS: ProtectedCollectionMeta[] = [
   { name: 'nalavariyam_records', label: 'Nalavariyam Records', archiveable: true, category: 'operations' },
   { name: 'staff_attendance', label: 'Staff Attendance', archiveable: true, category: 'staff' },
   { name: 'staff_payslips', label: 'Staff Payslips', archiveable: true, category: 'staff' },
-  { name: 'shop_staff_profiles', label: 'Staff Profiles', archiveable: true, category: 'staff' },
+  { name: 'shop_staff_profiles', label: 'Staff Profiles & Directory', archiveable: true, category: 'staff' },
   { name: 'service_enquiries', label: 'Service Enquiries', archiveable: true, category: 'customers' },
   { name: 'service_requests', label: 'Customer Requests', archiveable: true, category: 'customers' },
   { name: 'users', label: 'Customer Accounts', archiveable: false, category: 'customers' },
@@ -195,6 +196,9 @@ export function summarizeRecordForAudit(value: unknown, maxLen = 900): string {
           k === 'updatedAtTs' ||
           k === 'createdAtTs' ||
           k === 'photoDataUrl' ||
+          k === 'bankProofFileDataUrl' ||
+          k === 'aadhaarFileDataUrl' ||
+          k === 'panFileDataUrl' ||
           v === undefined
         ) {
           continue;
@@ -633,6 +637,11 @@ export async function restoreArchivedRecordInFirestore(
         ...restorePatch,
         enabled: true,
         updatedAt: formatIstTimestamp().slice(0, 64),
+      });
+    } else if (item.collectionName === 'shop_staff_profiles') {
+      await updateDoc(docRef, {
+        ...restorePatch,
+        staffStatus: 'active',
       });
     } else {
       await updateDoc(docRef, restorePatch);

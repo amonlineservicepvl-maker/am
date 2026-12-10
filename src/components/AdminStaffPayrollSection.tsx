@@ -48,7 +48,9 @@ import {
   mergeByIdPreserveAll,
   saveVaultSectionPatch,
 } from '../utils/permanentVault';
+import { formatIstTimestamp } from '../utils/dataProtectionFirestore';
 import {
+  archiveShopStaffProfileInFirestore,
   deleteStaffAttendanceInFirestore,
   deleteStaffPayslipInFirestore,
   subscribeToShopStaffProfilesFirestore,
@@ -78,6 +80,7 @@ import {
   computeCalendarMonthStats,
 } from './MonthlyAttendanceCalendar';
 import { PayslipPrintModal } from './PayslipPrintModal';
+import { AdminStaffProfileModal } from './AdminStaffProfileModal';
 import { AnimatedCounter } from './MotionPrimitives';
 
 function mergeStaffProfilesMap(
@@ -91,15 +94,44 @@ function mergeStaffProfilesMap(
       merged[key] = p;
       continue;
     }
-    const pHasDetails = Boolean(p.profileUpdatedAt || p.photoDataUrl || p.email || p.address);
+    const pHasDetails = Boolean(
+      p.profileUpdatedAt ||
+        p.photoDataUrl ||
+        p.email ||
+        p.address ||
+        p.bankAccountNumber ||
+        p.aadhaarNumber ||
+        p.panNumber
+    );
     const eHasDetails = Boolean(
-      existing.profileUpdatedAt || existing.photoDataUrl || existing.email || existing.address
+      existing.profileUpdatedAt ||
+        existing.photoDataUrl ||
+        existing.email ||
+        existing.address ||
+        existing.bankAccountNumber ||
+        existing.aadhaarNumber ||
+        existing.panNumber
     );
     if (pHasDetails || !eHasDetails) {
       merged[key] = {
         ...existing,
         ...p,
         photoDataUrl: p.photoDataUrl || existing.photoDataUrl || '',
+        bankAccountHolderName:
+          p.bankAccountHolderName || existing.bankAccountHolderName || '',
+        bankName: p.bankName || existing.bankName || '',
+        bankAccountNumber: p.bankAccountNumber || existing.bankAccountNumber || '',
+        bankIfscCode: p.bankIfscCode || existing.bankIfscCode || '',
+        bankBranchName: p.bankBranchName || existing.bankBranchName || '',
+        bankProofFileDataUrl:
+          p.bankProofFileDataUrl || existing.bankProofFileDataUrl || '',
+        bankProofFileName: p.bankProofFileName || existing.bankProofFileName || '',
+        aadhaarNumber: p.aadhaarNumber || existing.aadhaarNumber || '',
+        aadhaarFileDataUrl: p.aadhaarFileDataUrl || existing.aadhaarFileDataUrl || '',
+        aadhaarFileName: p.aadhaarFileName || existing.aadhaarFileName || '',
+        panNumber: p.panNumber || existing.panNumber || '',
+        panFileDataUrl: p.panFileDataUrl || existing.panFileDataUrl || '',
+        panFileName: p.panFileName || existing.panFileName || '',
         profileUpdatedAt: p.profileUpdatedAt || existing.profileUpdatedAt || '',
       };
     }
@@ -230,8 +262,6 @@ export function AdminStaffPayrollSection() {
   const [success, setSuccess] = useState<string | null>(null);
 
   const [staffAccounts, setStaffAccounts] = useState<StaffAccountSummary[]>([]);
-  const [envStaffUsername, setEnvStaffUsername] = useState<string | null>(null);
-  const [envStaffProfile, setEnvStaffProfile] = useState<StaffEmployeeProfile | null>(null);
   const [attendanceRecords, setAttendanceRecords] = useState<StaffAttendanceRecord[]>([]);
   const [payslips, setPayslips] = useState<StaffPayslipRecord[]>([]);
   const [viewingProfile, setViewingProfile] = useState<
@@ -299,26 +329,16 @@ export function AdminStaffPayrollSection() {
   const [savingPayslip, setSavingPayslip] = useState(false);
   const [previewPayslip, setPreviewPayslip] = useState<StaffPayslipRecord | null>(null);
 
-  const staffOptions = useMemo(() => {
-    const list = staffAccounts.map((acc) => ({
-      username: acc.username,
-      fullName: acc.fullName,
-      designation: acc.designation || 'Counter Staff',
-      photoDataUrl: acc.photoDataUrl || '',
-    }));
-    if (
-      envStaffUsername &&
-      !list.some((s) => s.username.toLowerCase() === envStaffUsername.toLowerCase())
-    ) {
-      list.push({
-        username: envStaffUsername,
-        fullName: envStaffProfile?.fullName || envStaffUsername,
-        designation: envStaffProfile?.designation || 'Counter Staff',
-        photoDataUrl: envStaffProfile?.photoDataUrl || '',
-      });
-    }
-    return list;
-  }, [staffAccounts, envStaffUsername, envStaffProfile]);
+  const staffOptions = useMemo(
+    () =>
+      staffAccounts.map((acc) => ({
+        username: acc.username,
+        fullName: acc.fullName,
+        designation: acc.designation || 'Counter Staff',
+        photoDataUrl: acc.photoDataUrl || '',
+      })),
+    [staffAccounts]
+  );
 
   const loadOverview = useCallback(async () => {
     if (!shopBearerToken) return;
@@ -345,11 +365,21 @@ export function AdminStaffPayrollSection() {
           qualification: acc.qualification ?? '',
           bio: acc.bio ?? '',
           photoDataUrl: acc.photoDataUrl ?? '',
+          bankAccountHolderName: acc.bankAccountHolderName ?? '',
+          bankName: acc.bankName ?? '',
+          bankAccountNumber: acc.bankAccountNumber ?? '',
+          bankIfscCode: acc.bankIfscCode ?? '',
+          bankBranchName: acc.bankBranchName ?? '',
+          bankProofFileDataUrl: acc.bankProofFileDataUrl ?? '',
+          bankProofFileName: acc.bankProofFileName ?? '',
+          aadhaarNumber: acc.aadhaarNumber ?? '',
+          aadhaarFileDataUrl: acc.aadhaarFileDataUrl ?? '',
+          aadhaarFileName: acc.aadhaarFileName ?? '',
+          panNumber: acc.panNumber ?? '',
+          panFileDataUrl: acc.panFileDataUrl ?? '',
+          panFileName: acc.panFileName ?? '',
           profileUpdatedAt: acc.profileUpdatedAt ?? '',
         };
-      }
-      if (data.envStaffProfile) {
-        serverProfiles[data.envStaffProfile.username.toLowerCase()] = data.envStaffProfile;
       }
 
       const mergedProfiles = mergeStaffProfilesMap(serverProfiles, vault.staffProfiles);
@@ -363,7 +393,14 @@ export function AdminStaffPayrollSection() {
       const missingProfiles: Record<string, StaffEmployeeProfile> = {};
       for (const [k, vp] of Object.entries(vault.staffProfiles)) {
         const sp = serverProfiles[k];
-        if (!sp || (!sp.profileUpdatedAt && vp.profileUpdatedAt) || (!sp.photoDataUrl && vp.photoDataUrl)) {
+        if (
+          !sp ||
+          (!sp.profileUpdatedAt && vp.profileUpdatedAt) ||
+          (!sp.photoDataUrl && vp.photoDataUrl) ||
+          (!sp.bankAccountNumber && vp.bankAccountNumber) ||
+          (!sp.aadhaarNumber && vp.aadhaarNumber) ||
+          (!sp.panNumber && vp.panNumber)
+        ) {
           missingProfiles[k] = vp;
         }
       }
@@ -384,15 +421,7 @@ export function AdminStaffPayrollSection() {
         const mp = mergedProfiles[acc.username.toLowerCase()];
         return mp ? { ...acc, ...mp } : acc;
       });
-      const enrichedEnvProfile =
-        data.envStaffProfile &&
-        mergedProfiles[data.envStaffProfile.username.toLowerCase()]
-          ? mergedProfiles[data.envStaffProfile.username.toLowerCase()]
-          : data.envStaffProfile;
-
       setStaffAccounts(enrichedAccounts);
-      setEnvStaffUsername(data.envStaffUsername);
-      setEnvStaffProfile(enrichedEnvProfile);
       setAttendanceRecords(mergedAttendance);
       setPayslips(mergedPayslips);
       saveVaultSectionPatch({
@@ -431,35 +460,48 @@ export function AdminStaffPayrollSection() {
     let cloudAttendance: StaffAttendanceRecord[] = [];
     let cloudPayslips: StaffPayslipRecord[] = [];
     let cloudProfiles: Record<string, StaffEmployeeProfile> = {};
-    let attLoaded = false;
-    let payLoaded = false;
-    let profLoaded = false;
+    let cloudAttAllIds = new Set<string>();
+    let cloudPayAllIds = new Set<string>();
+    let cloudProfAllIds = new Set<string>();
+    let attLoadedFromServer = false;
+    let payLoadedFromServer = false;
+    let profLoadedFromServer = false;
 
     const tryReconcileStaffCloud = async () => {
-      if (reconciledStaffCloudRef.current || !attLoaded || !payLoaded || !profLoaded) return;
+      if (
+        reconciledStaffCloudRef.current ||
+        !attLoadedFromServer ||
+        !payLoadedFromServer ||
+        !profLoadedFromServer
+      ) {
+        return;
+      }
       reconciledStaffCloudRef.current = true;
       const vault = loadPermanentVault();
 
-      const cloudAttSet = new Set(cloudAttendance.map((r) => r.id));
-      const missingAttCloud = vault.attendance.filter((r) => !cloudAttSet.has(r.id));
-
-      const cloudPaySet = new Set(cloudPayslips.map((p) => p.id));
-      const missingPayCloud = vault.payslips.filter((p) => !cloudPaySet.has(p.id));
-
+      const missingAttCloud = vault.attendance.filter((r) => !cloudAttAllIds.has(r.id));
+      const missingPayCloud = vault.payslips.filter((p) => !cloudPayAllIds.has(p.id));
       const missingProfCloud = Object.values(vault.staffProfiles).filter((vp) => {
-        const cp = cloudProfiles[vp.username.toLowerCase()];
+        const key = vp.username.toLowerCase();
+        if (cloudProfAllIds.has(key)) return false;
+        const cp = cloudProfiles[key];
         return !cp || (!cp.profileUpdatedAt && vp.profileUpdatedAt);
       });
 
-      if (missingAttCloud.length > 0 || missingPayCloud.length > 0 || missingProfCloud.length > 0) {
+      if (
+        missingAttCloud.length > 0 ||
+        missingPayCloud.length > 0 ||
+        missingProfCloud.length > 0
+      ) {
         await Promise.allSettled([
-          ...missingAttCloud.map((r) => upsertStaffAttendanceInFirestore(r, false)),
-          ...missingPayCloud.map((p) => upsertStaffPayslipInFirestore(p, false)),
+          ...missingAttCloud.map((r) =>
+            upsertStaffAttendanceInFirestore(r, false, { skipIfExists: true })
+          ),
+          ...missingPayCloud.map((p) =>
+            upsertStaffPayslipInFirestore(p, false, { skipIfExists: true })
+          ),
           ...missingProfCloud.map((vp) =>
-            upsertShopStaffProfileInFirestore(
-              vp,
-              Boolean(cloudProfiles[vp.username.toLowerCase()])
-            )
+            upsertShopStaffProfileInFirestore(vp, false, { skipIfExists: true })
           ),
         ]);
       }
@@ -478,27 +520,40 @@ export function AdminStaffPayrollSection() {
       }
     };
 
-    const unsubAtt = subscribeToStaffAttendanceFirestore((nextAtt) => {
+    const unsubAtt = subscribeToStaffAttendanceFirestore((nextAtt, meta) => {
       cloudAttendance = nextAtt;
-      attLoaded = true;
+      cloudAttAllIds = meta.allDocIds;
+      if (!meta.fromCache) {
+        attLoadedFromServer = true;
+      }
       const merged = mergeByIdPreserveAll(nextAtt, loadPermanentVault().attendance);
       setAttendanceRecords(merged);
       saveVaultSectionPatch({ attendance: merged });
-      void tryReconcileStaffCloud();
+      if (!meta.fromCache) {
+        void tryReconcileStaffCloud();
+      }
     });
 
-    const unsubPay = subscribeToStaffPayslipsFirestore((nextPay) => {
+    const unsubPay = subscribeToStaffPayslipsFirestore((nextPay, meta) => {
       cloudPayslips = nextPay;
-      payLoaded = true;
+      cloudPayAllIds = meta.allDocIds;
+      if (!meta.fromCache) {
+        payLoadedFromServer = true;
+      }
       const merged = mergeByIdPreserveAll(nextPay, loadPermanentVault().payslips);
       setPayslips(merged);
       saveVaultSectionPatch({ payslips: merged });
-      void tryReconcileStaffCloud();
+      if (!meta.fromCache) {
+        void tryReconcileStaffCloud();
+      }
     });
 
-    const unsubProf = subscribeToShopStaffProfilesFirestore((nextProfs) => {
+    const unsubProf = subscribeToShopStaffProfilesFirestore((nextProfs, meta) => {
       cloudProfiles = nextProfs;
-      profLoaded = true;
+      cloudProfAllIds = meta.allDocIds;
+      if (!meta.fromCache) {
+        profLoadedFromServer = true;
+      }
       const mergedProfiles = mergeStaffProfilesMap(
         nextProfs,
         loadPermanentVault().staffProfiles
@@ -510,7 +565,9 @@ export function AdminStaffPayrollSection() {
           return mp ? { ...acc, ...mp } : acc;
         })
       );
-      void tryReconcileStaffCloud();
+      if (!meta.fromCache) {
+        void tryReconcileStaffCloud();
+      }
     });
 
     return () => {
@@ -688,6 +745,12 @@ export function AdminStaffPayrollSection() {
   const handleSaveStaff = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!shopBearerToken) return;
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before creating or editing Staff IDs.'
+      );
+      return;
+    }
     const cleanUser = staffUsernameInput.trim();
     const cleanPhone = normalizeIndianPhone(staffPhoneInput);
     if (cleanUser.length < 3 || !/^[a-zA-Z0-9_@.-]+$/.test(cleanUser)) {
@@ -724,6 +787,61 @@ export function AdminStaffPayrollSection() {
         designation: staffDesignationInput.trim() || 'Counter Staff',
         ...(issuedPassword ? { password: issuedPassword } : {}),
       });
+
+      // Persist non-secret Staff ID, profile & login metadata permanently in Firebase Firestore
+      const vault = loadPermanentVault();
+      const existingProfile =
+        vault.staffProfiles[saved.username.toLowerCase()] ||
+        (editingStaffUsername
+          ? vault.staffProfiles[editingStaffUsername.toLowerCase()]
+          : undefined);
+      const nowLabel = formatIstTimestamp();
+      const firestoreProfile: StaffEmployeeProfile = {
+        username: saved.username,
+        fullName: saved.fullName,
+        phone: saved.phone ?? cleanPhone,
+        designation: saved.designation ?? 'Counter Staff',
+        email: existingProfile?.email ?? saved.email ?? '',
+        dateOfBirth: existingProfile?.dateOfBirth ?? saved.dateOfBirth ?? '',
+        joiningDate: existingProfile?.joiningDate ?? saved.joiningDate ?? '',
+        bloodGroup: existingProfile?.bloodGroup ?? saved.bloodGroup ?? '',
+        address: existingProfile?.address ?? saved.address ?? '',
+        emergencyContact: existingProfile?.emergencyContact ?? saved.emergencyContact ?? '',
+        qualification: existingProfile?.qualification ?? saved.qualification ?? '',
+        bio: existingProfile?.bio ?? saved.bio ?? '',
+        photoDataUrl: existingProfile?.photoDataUrl ?? saved.photoDataUrl ?? '',
+        bankAccountHolderName: existingProfile?.bankAccountHolderName ?? '',
+        bankName: existingProfile?.bankName ?? '',
+        bankAccountNumber: existingProfile?.bankAccountNumber ?? '',
+        bankIfscCode: existingProfile?.bankIfscCode ?? '',
+        bankBranchName: existingProfile?.bankBranchName ?? '',
+        bankProofFileDataUrl: existingProfile?.bankProofFileDataUrl ?? '',
+        bankProofFileName: existingProfile?.bankProofFileName ?? '',
+        aadhaarNumber: existingProfile?.aadhaarNumber ?? '',
+        aadhaarFileDataUrl: existingProfile?.aadhaarFileDataUrl ?? '',
+        aadhaarFileName: existingProfile?.aadhaarFileName ?? '',
+        panNumber: existingProfile?.panNumber ?? '',
+        panFileDataUrl: existingProfile?.panFileDataUrl ?? '',
+        panFileName: existingProfile?.panFileName ?? '',
+        baseSalary: existingProfile?.baseSalary ?? saved.baseSalary,
+        staffStatus: 'active',
+        loginConfigured: true,
+        lastPasswordChangedAt: issuedPassword
+          ? nowLabel
+          : existingProfile?.lastPasswordChangedAt,
+        profileUpdatedAt: nowLabel,
+      };
+      await upsertShopStaffProfileInFirestore(firestoreProfile, Boolean(existingProfile));
+      if (
+        editingStaffUsername &&
+        editingStaffUsername.toLowerCase() !== saved.username.toLowerCase()
+      ) {
+        await archiveShopStaffProfileInFirestore(
+          editingStaffUsername,
+          `Staff ID renamed to ${saved.username} by Admin`
+        );
+      }
+
       setStaffAccounts((prev) => {
         const filtered = prev.filter(
           (item) =>
@@ -731,27 +849,18 @@ export function AdminStaffPayrollSection() {
             (!editingStaffUsername ||
               item.username.toLowerCase() !== editingStaffUsername.toLowerCase())
         );
-        return [saved, ...filtered];
+        return [{ ...saved, ...firestoreProfile }, ...filtered];
       });
+      const nextProfiles = { ...vault.staffProfiles };
       if (
         editingStaffUsername &&
         editingStaffUsername.toLowerCase() !== saved.username.toLowerCase()
       ) {
-        const vault = loadPermanentVault();
-        const nextProfiles = { ...vault.staffProfiles };
-        const oldKey = editingStaffUsername.toLowerCase();
-        if (nextProfiles[oldKey]) {
-          nextProfiles[saved.username.toLowerCase()] = {
-            ...nextProfiles[oldKey],
-            username: saved.username,
-            fullName: saved.fullName,
-            phone: saved.phone ?? '',
-            designation: saved.designation ?? 'Counter Staff',
-          };
-          delete nextProfiles[oldKey];
-          saveVaultSectionPatch({ staffProfiles: nextProfiles });
-        }
+        delete nextProfiles[editingStaffUsername.toLowerCase()];
       }
+      nextProfiles[saved.username.toLowerCase()] = firestoreProfile;
+      saveVaultSectionPatch({ staffProfiles: nextProfiles });
+
       if (issuedPassword && saved.phone) {
         setLastIssuedStaffMessage({
           fullName: saved.fullName,
@@ -765,17 +874,17 @@ export function AdminStaffPayrollSection() {
       }
       if (smsDelivery === 'sent' && saved.phone) {
         setSuccess(
-          `Staff ID "${saved.username}" saved & auto-SMS sent to +91 ${saved.phone}.`
+          `Staff ID "${saved.username}" saved to Firebase Cloud & auto-SMS sent to +91 ${saved.phone}.`
         );
       } else if (issuedPassword && saved.phone) {
         setSuccess(
-          `Staff ID "${saved.username}" saved! Auto-message prepared below for +91 ${saved.phone}.`
+          `Staff ID "${saved.username}" saved to Firebase Cloud! Auto-message prepared below for +91 ${saved.phone}.`
         );
       } else {
         setSuccess(
           editingStaffUsername
-            ? `Updated Staff account "${saved.username}".`
-            : `Created Staff ID "${saved.username}" — Staff can now sign in to Staff Portal.`
+            ? `Updated Staff account "${saved.username}" in Firebase Cloud.`
+            : `Created Staff ID "${saved.username}" in Firebase Cloud — Staff can now sign in to Staff Portal.`
         );
       }
       setEditingStaffUsername(null);
@@ -785,7 +894,11 @@ export function AdminStaffPayrollSection() {
       setStaffDesignationInput('Counter Staff');
       setStaffPasswordInput('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save staff account.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save staff account to Firebase Cloud.'
+      );
     } finally {
       setSavingStaff(false);
     }
@@ -804,6 +917,12 @@ export function AdminStaffPayrollSection() {
 
   const handleRemoveStaff = async (username: string) => {
     if (!shopBearerToken) return;
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before archiving Staff accounts.'
+      );
+      return;
+    }
     if (confirmDeleteStaffUsername !== username) {
       setConfirmDeleteStaffUsername(username);
       return;
@@ -812,6 +931,11 @@ export function AdminStaffPayrollSection() {
     setError(null);
     setSuccess(null);
     try {
+      // Soft-archive staff profile permanently in Firestore FIRST, then revoke login session
+      await archiveShopStaffProfileInFirestore(
+        username,
+        'Staff login revoked & profile archived by Admin'
+      );
       await deleteStaffAccount(shopBearerToken, username);
       setStaffAccounts((prev) =>
         prev.filter((item) => item.username.toLowerCase() !== username.toLowerCase())
@@ -831,9 +955,13 @@ export function AdminStaffPayrollSection() {
         setStaffPhoneInput('');
         setStaffPasswordInput('');
       }
-      setSuccess(`Deleted Staff login "${username}" completely.`);
+      setSuccess(
+        `Revoked Staff login "${username}" and archived profile safely in Firebase Cloud (restorable anytime from Backup & Vault).`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete staff account.');
+      setError(
+        err instanceof Error ? err.message : 'Unable to archive staff account in Firebase Cloud.'
+      );
     } finally {
       setDeletingStaff(null);
     }
@@ -843,6 +971,12 @@ export function AdminStaffPayrollSection() {
     e.preventDefault();
     if (!shopBearerToken || !attStaffUsername || !attDate) {
       setError('Select a Staff member and Date to save attendance.');
+      return;
+    }
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before saving attendance.'
+      );
       return;
     }
     const staffMeta = staffOptions.find(
@@ -867,23 +1001,24 @@ export function AdminStaffPayrollSection() {
           ? { correctionReason: attCorrectionReason.trim() }
           : {}),
       });
+      // Confirm permanent Firebase Firestore save BEFORE showing success
+      await upsertStaffAttendanceInFirestore(saved, alreadyExists);
       const nextAtt = mergeByIdPreserveAll([saved], attendanceRecords).sort((a, b) =>
         b.date.localeCompare(a.date)
       );
       setAttendanceRecords(nextAtt);
       saveVaultSectionPatch({ attendance: nextAtt });
-      if (isFirebaseShopOwner) {
-        await upsertStaffAttendanceInFirestore(saved, alreadyExists).catch(() => {});
-      }
       setSuccess(
         alreadyExists
-          ? `Corrected ${saved.staffName} (${saved.date}) to ${saved.status} & logged Admin audit trail.`
-          : `Saved ${saved.status} attendance for ${saved.staffName} on ${saved.date}.`
+          ? `Corrected ${saved.staffName} (${saved.date}) to ${saved.status} in Firebase Cloud & logged Admin audit trail.`
+          : `Saved ${saved.status} attendance for ${saved.staffName} on ${saved.date} in Firebase Cloud.`
       );
       setAttNotes('');
       setAttCorrectionReason('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save attendance.');
+      setError(
+        err instanceof Error ? err.message : 'Unable to save attendance to Firebase Cloud.'
+      );
     } finally {
       setSavingAttendance(false);
     }
@@ -891,6 +1026,12 @@ export function AdminStaffPayrollSection() {
 
   const handleDeleteAttendance = async (id: string, bypassConfirm = false) => {
     if (!shopBearerToken) return;
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before archiving attendance.'
+      );
+      return;
+    }
     if (!bypassConfirm && confirmDeleteAttendanceId !== id) {
       setConfirmDeleteAttendanceId(id);
       return;
@@ -898,19 +1039,21 @@ export function AdminStaffPayrollSection() {
     setError(null);
     setSuccess(null);
     try {
-      await deleteAdminAttendanceRecord(shopBearerToken, id);
-      if (isFirebaseShopOwner) {
-        await deleteStaffAttendanceInFirestore(id).catch(() => {});
-      }
+      await deleteStaffAttendanceInFirestore(id);
+      await deleteAdminAttendanceRecord(shopBearerToken, id).catch(() => {});
       const nextAtt = attendanceRecords.filter((item) => item.id !== id);
       setAttendanceRecords(nextAtt);
       saveVaultSectionPatch({ attendance: nextAtt });
       setConfirmDeleteAttendanceId(null);
       setSuccess(
-        'Attendance entry archived safely (restorable anytime from Backup & Vault).'
+        'Attendance entry archived safely in Firebase Cloud (restorable anytime from Backup & Vault).'
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to archive attendance entry.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to archive attendance entry in Firebase Cloud.'
+      );
     }
   };
 
@@ -921,6 +1064,12 @@ export function AdminStaffPayrollSection() {
     nextStatus: AttendanceStatus
   ) => {
     if (!shopBearerToken) return;
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before marking roll call attendance.'
+      );
+      return;
+    }
     const recordId = `${staffUsername.replace(/[^a-zA-Z0-9_-]/g, '-')}__${date}`;
     const existing = attendanceRecords.find((item) => item.id === recordId);
     const isWorking = nextStatus === 'Present' || nextStatus === 'Half Day';
@@ -944,19 +1093,21 @@ export function AdminStaffPayrollSection() {
             }
           : {}),
       });
+      await upsertStaffAttendanceInFirestore(saved, Boolean(existing));
       const nextAtt = mergeByIdPreserveAll([saved], attendanceRecords).sort((a, b) =>
         b.date.localeCompare(a.date)
       );
       setAttendanceRecords(nextAtt);
       saveVaultSectionPatch({ attendance: nextAtt });
-      if (isFirebaseShopOwner) {
-        await upsertStaffAttendanceInFirestore(saved, Boolean(existing)).catch(() => {});
-      }
       setSuccess(
-        `Updated ${saved.staffName} (${saved.date}) as ${saved.status.toUpperCase()}.`
+        `Saved ${saved.staffName} (${saved.date}) as ${saved.status.toUpperCase()} in Firebase Cloud.`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update staff status.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to save staff attendance status to Firebase Cloud.'
+      );
     } finally {
       setQuickMarkingKey(null);
     }
@@ -1008,6 +1159,12 @@ export function AdminStaffPayrollSection() {
       setError('Select a Staff member and Salary Month.');
       return;
     }
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before saving salary pay slips.'
+      );
+      return;
+    }
     const staffMeta = staffOptions.find(
       (s) => s.username.toLowerCase() === payStaffUsername.toLowerCase()
     );
@@ -1043,16 +1200,15 @@ export function AdminStaffPayrollSection() {
         paymentDate: payDate || todayIst,
         remarks: payRemarks.trim(),
       });
+      // Confirm permanent Firebase Firestore save BEFORE showing success
+      await upsertStaffPayslipInFirestore(saved, alreadyExists);
       const nextPayslips = mergeByIdPreserveAll([saved], payslips).sort((a, b) =>
         b.month.localeCompare(a.month)
       );
       setPayslips(nextPayslips);
       saveVaultSectionPatch({ payslips: nextPayslips });
-      if (isFirebaseShopOwner) {
-        await upsertStaffPayslipInFirestore(saved, alreadyExists).catch(() => {});
-      }
       setSuccess(
-        `Pay Slip #${saved.payslipNo} saved for ${saved.staffName} (${formatMonthLabel(
+        `Pay Slip #${saved.payslipNo} saved permanently to Firebase Cloud for ${saved.staffName} (${formatMonthLabel(
           saved.month
         )}). Staff can now download it in Staff Portal.`
       );
@@ -1060,7 +1216,9 @@ export function AdminStaffPayrollSection() {
       setPayslipNo('');
       setPayRemarks('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save salary pay slip.');
+      setError(
+        err instanceof Error ? err.message : 'Unable to save salary pay slip to Firebase Cloud.'
+      );
     } finally {
       setSavingPayslip(false);
     }
@@ -1089,6 +1247,12 @@ export function AdminStaffPayrollSection() {
 
   const handleDeletePayslip = async (id: string) => {
     if (!shopBearerToken) return;
+    if (!isFirebaseShopOwner) {
+      setError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before archiving pay slips.'
+      );
+      return;
+    }
     if (confirmDeletePayslipId !== id) {
       setConfirmDeletePayslipId(id);
       return;
@@ -1096,10 +1260,8 @@ export function AdminStaffPayrollSection() {
     setError(null);
     setSuccess(null);
     try {
-      await deleteAdminPayslipRecord(shopBearerToken, id);
-      if (isFirebaseShopOwner) {
-        await deleteStaffPayslipInFirestore(id).catch(() => {});
-      }
+      await deleteStaffPayslipInFirestore(id);
+      await deleteAdminPayslipRecord(shopBearerToken, id).catch(() => {});
       const nextPayslips = payslips.filter((item) => item.id !== id);
       setPayslips(nextPayslips);
       saveVaultSectionPatch({ payslips: nextPayslips });
@@ -1108,10 +1270,12 @@ export function AdminStaffPayrollSection() {
         setEditingPayslipId(null);
       }
       setSuccess(
-        'Pay slip record archived safely (restorable anytime from Backup & Vault).'
+        'Pay slip record archived safely in Firebase Cloud (restorable anytime from Backup & Vault).'
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to archive pay slip.');
+      setError(
+        err instanceof Error ? err.message : 'Unable to archive pay slip in Firebase Cloud.'
+      );
     }
   };
 
@@ -1980,6 +2144,21 @@ export function AdminStaffPayrollSection() {
                                     >
                                       {hasProfile ? 'Profile Saved' : 'Profile Pending'}
                                     </span>
+                                    {acc.bankAccountNumber && (
+                                      <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 border border-teal-200">
+                                        Bank ✓
+                                      </span>
+                                    )}
+                                    {acc.aadhaarNumber && (
+                                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-800 border border-blue-200">
+                                        Aadhaar ✓
+                                      </span>
+                                    )}
+                                    {acc.panNumber && (
+                                      <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-800 border border-violet-200">
+                                        PAN ✓
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-600">
                                     {acc.phone && (
@@ -2066,42 +2245,6 @@ export function AdminStaffPayrollSection() {
                             </div>
                           );
                         })}
-
-                      {envStaffUsername && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs">
-                          <div className="flex items-center gap-3">
-                            {envStaffProfile?.photoDataUrl ? (
-                              <img
-                                src={envStaffProfile.photoDataUrl}
-                                alt={`${envStaffProfile.fullName} photo`}
-                                className="h-12 w-12 rounded-xl border border-emerald-300 object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-300 bg-white font-display text-sm font-bold text-emerald-800">
-                                {getStaffInitials(envStaffProfile?.fullName || envStaffUsername)}
-                              </div>
-                            )}
-                            <div>
-                              <p className="font-mono font-bold text-slate-900">
-                                {envStaffProfile?.fullName || envStaffUsername} ({envStaffUsername})
-                              </p>
-                              <p className="mt-0.5 text-emerald-900">
-                                Environment secret Staff account (SHOP_STAFF_USERNAME)
-                              </p>
-                            </div>
-                          </div>
-                          {envStaffProfile && (
-                            <button
-                              type="button"
-                              onClick={() => setViewingProfile(envStaffProfile)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-emerald-300 bg-white px-3 font-semibold text-emerald-900 hover:bg-emerald-50"
-                            >
-                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>View Profile</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )}
                   </div>
@@ -3355,176 +3498,30 @@ export function AdminStaffPayrollSection() {
         onClose={() => setPreviewPayslip(null)}
       />
 
-      {viewingProfile && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="admin-staff-profile-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm print:hidden"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setViewingProfile(null);
-          }}
-        >
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-indigo-200/70 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/15 bg-gradient-to-r from-violet-700 via-blue-700 to-cyan-600 px-5 py-4 text-white">
-              <div className="flex items-center gap-2">
-                <UserCircle2 className="h-5 w-5 text-cyan-200" aria-hidden="true" />
-                <h3
-                  id="admin-staff-profile-title"
-                  className="font-display text-base font-extrabold"
-                >
-                  Staff Employee Profile
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setViewingProfile(null)}
-                aria-label="Close employee profile"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-white/80 transition-colors hover:bg-white/15 hover:text-white"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-5 text-xs">
-              <div className="flex flex-wrap items-center gap-4">
-                {viewingProfile.photoDataUrl ? (
-                  <img
-                    src={viewingProfile.photoDataUrl}
-                    alt={`${viewingProfile.fullName} portrait`}
-                    className="h-24 w-24 rounded-2xl border-2 border-emerald-300 object-cover ring-4 ring-emerald-100 shadow-sm"
-                  />
-                ) : (
-                  <div className="flex h-24 w-24 items-center justify-center rounded-2xl border-2 border-dashed border-indigo-300 bg-gradient-to-br from-violet-50 to-cyan-50 font-display text-2xl font-extrabold text-indigo-700">
-                    {getStaffInitials(viewingProfile.fullName)}
-                  </div>
-                )}
-
-                <div className="min-w-0 space-y-1">
-                  <p className="font-display text-xl font-bold text-slate-950">
-                    {viewingProfile.fullName}
-                  </p>
-                  <p className="text-xs font-semibold text-blue-700">
-                    @{viewingProfile.username} · {viewingProfile.designation || 'Counter Staff'}
-                  </p>
-                  {viewingProfile.profileUpdatedAt ? (
-                    <p className="text-[11px] text-emerald-700 font-medium">
-                      Profile updated: {viewingProfile.profileUpdatedAt.slice(0, 10)}
-                    </p>
-                  ) : (
-                    <p className="text-[11px] text-amber-700 font-medium">
-                      Staff has not filled full profile details yet
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <Phone className="h-3 w-3 text-emerald-700" aria-hidden="true" />
-                    Mobile Number
-                  </span>
-                  <p className="mt-1 font-mono font-bold tabular-nums text-slate-900">
-                    {viewingProfile.phone ? `+91 ${viewingProfile.phone}` : 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <Mail className="h-3 w-3 text-blue-700" aria-hidden="true" />
-                    Email ID
-                  </span>
-                  <p className="mt-1 font-semibold text-slate-900 break-all">
-                    {viewingProfile.email || 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <CalendarDays className="h-3 w-3 text-slate-600" aria-hidden="true" />
-                    Date of Birth
-                  </span>
-                  <p className="mt-1 font-mono font-semibold tabular-nums text-slate-900">
-                    {viewingProfile.dateOfBirth || 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <CalendarDays className="h-3 w-3 text-slate-600" aria-hidden="true" />
-                    Joining Date
-                  </span>
-                  <p className="mt-1 font-mono font-semibold tabular-nums text-slate-900">
-                    {viewingProfile.joiningDate || 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <Droplets className="h-3 w-3 text-rose-600" aria-hidden="true" />
-                    Blood Group
-                  </span>
-                  <p className="mt-1 font-bold text-rose-700">
-                    {viewingProfile.bloodGroup || 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <Phone className="h-3 w-3 text-amber-700" aria-hidden="true" />
-                    Emergency Contact
-                  </span>
-                  <p className="mt-1 font-mono font-semibold tabular-nums text-slate-900">
-                    {viewingProfile.emergencyContact || 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <GraduationCap className="h-3 w-3 text-indigo-700" aria-hidden="true" />
-                    Qualification &amp; Skills
-                  </span>
-                  <p className="mt-1 font-semibold text-slate-900">
-                    {viewingProfile.qualification || 'Not added'}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <MapPin className="h-3 w-3 text-slate-600" aria-hidden="true" />
-                    Residential Address
-                  </span>
-                  <p className="mt-1 text-slate-900">
-                    {viewingProfile.address || 'Not added'}
-                  </p>
-                </div>
-
-                {viewingProfile.bio && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2">
-                    <span className="block text-[11px] font-semibold text-slate-500">
-                      About / Work Notes
-                    </span>
-                    <p className="mt-1 text-slate-800 leading-relaxed">
-                      {viewingProfile.bio}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex justify-end border-t border-slate-200 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setViewingProfile(null)}
-                  className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-slate-900 px-5 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  Close Profile
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <AdminStaffProfileModal
+        profile={viewingProfile}
+        shopBearerToken={shopBearerToken}
+        isFirebaseShopOwner={isFirebaseShopOwner}
+        onClose={() => setViewingProfile(null)}
+        onProfileSaved={(saved) => {
+          const key = saved.username.toLowerCase();
+          setStaffAccounts((prev) =>
+            prev.map((acc) =>
+              acc.username.toLowerCase() === key ? { ...acc, ...saved } : acc
+            )
+          );
+          setViewingProfile((prev) =>
+            prev && prev.username.toLowerCase() === key ? { ...prev, ...saved } : prev
+          );
+          const vault = loadPermanentVault();
+          saveVaultSectionPatch({
+            staffProfiles: {
+              ...vault.staffProfiles,
+              [key]: saved,
+            },
+          });
+        }}
+      />
     </section>
   );
 }

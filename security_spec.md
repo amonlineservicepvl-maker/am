@@ -21,5 +21,9 @@
 8. Shadow field injection (`isAdmin: true`) on any document.
 9. Over-length string or out-of-range integer (`rating: 99`, `items.size() > 50`).
 10. Forged `createdAtTs` or `updatedAtTs` not matching `request.time`.
-11. Any user (even verified Shop Owner) attempting to delete a saved bill in `/bills/{billId}` (`allow delete: if false;`).
-12. Non-owner attempting to read or write `/staff_attendance`, `/staff_payslips`, or `/shop_staff_profiles`.
+11. Any user (even verified Shop Owner) attempting to delete any protected business record (`allow delete: if false;` across all collections).
+12. Non-owner attempting to read or write `/staff_attendance`, `/staff_payslips`, `/shop_staff_profiles`, `/admin_settings`, `/shop_services`, `/settlement_*`, `/audit_logs`, `/data_backups`, `/bill_sequences`, or `/bill_payments`.
+13. Attempting to store plain-text `password` or `passwordHash` fields in `/admin_settings/{id}` or `/shop_staff_profiles/{id}` (strictly rejected by `keys().hasOnly(...)`).
+14. Attempting to mutate immutable `id` or `createdAtTs` on `/admin_settings/{id}` or write an invalid `defaultPaperSize` or out-of-range `defaultGstRate`.
+15. Attempting to write over-length `pdfFileName` (>160 chars) or shadow fields while recording a bill PDF reference on `/bills/{billId}`.
+

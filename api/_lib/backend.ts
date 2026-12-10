@@ -129,6 +129,7 @@ interface ClaimedAdminRecord {
   claimedAt: string;
   resetByOwner?: boolean;
   resetAt?: string;
+  passwordUpdatedAtMs?: number;
   sourceEnvFingerprint?: string;
 }
 
@@ -157,6 +158,19 @@ export interface StaffEmployeeProfile {
   qualification: string;
   bio: string;
   photoDataUrl: string;
+  bankAccountHolderName?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankBranchName?: string;
+  bankProofFileDataUrl?: string;
+  bankProofFileName?: string;
+  aadhaarNumber?: string;
+  aadhaarFileDataUrl?: string;
+  aadhaarFileName?: string;
+  panNumber?: string;
+  panFileDataUrl?: string;
+  panFileName?: string;
   profileUpdatedAt: string;
 }
 
@@ -175,6 +189,19 @@ interface StaffAccountRecord {
   qualification?: string;
   bio?: string;
   photoDataUrl?: string;
+  bankAccountHolderName?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankBranchName?: string;
+  bankProofFileDataUrl?: string;
+  bankProofFileName?: string;
+  aadhaarNumber?: string;
+  aadhaarFileDataUrl?: string;
+  aadhaarFileName?: string;
+  panNumber?: string;
+  panFileDataUrl?: string;
+  panFileName?: string;
   profileUpdatedAt?: string;
   salt: string;
   passwordHash: string;
@@ -309,6 +336,11 @@ function readClaimedAdmin(): ClaimedAdminRecord | null {
         claimedAt: typeof parsed.claimedAt === 'string' ? parsed.claimedAt : '',
         resetByOwner: parsed.resetByOwner === true,
         resetAt: typeof parsed.resetAt === 'string' ? parsed.resetAt : undefined,
+        passwordUpdatedAtMs:
+          typeof parsed.passwordUpdatedAtMs === 'number' &&
+          Number.isFinite(parsed.passwordUpdatedAtMs)
+            ? parsed.passwordUpdatedAtMs
+            : undefined,
         sourceEnvFingerprint:
           typeof parsed.sourceEnvFingerprint === 'string'
             ? parsed.sourceEnvFingerprint
@@ -407,6 +439,26 @@ function readStaffAccounts(): StaffAccountRecord[] {
       bio: typeof item.bio === 'string' ? item.bio : '',
       photoDataUrl:
         typeof item.photoDataUrl === 'string' ? item.photoDataUrl : '',
+      bankAccountHolderName:
+        typeof item.bankAccountHolderName === 'string' ? item.bankAccountHolderName : '',
+      bankName: typeof item.bankName === 'string' ? item.bankName : '',
+      bankAccountNumber:
+        typeof item.bankAccountNumber === 'string' ? item.bankAccountNumber : '',
+      bankIfscCode: typeof item.bankIfscCode === 'string' ? item.bankIfscCode : '',
+      bankBranchName: typeof item.bankBranchName === 'string' ? item.bankBranchName : '',
+      bankProofFileDataUrl:
+        typeof item.bankProofFileDataUrl === 'string' ? item.bankProofFileDataUrl : '',
+      bankProofFileName:
+        typeof item.bankProofFileName === 'string' ? item.bankProofFileName : '',
+      aadhaarNumber: typeof item.aadhaarNumber === 'string' ? item.aadhaarNumber : '',
+      aadhaarFileDataUrl:
+        typeof item.aadhaarFileDataUrl === 'string' ? item.aadhaarFileDataUrl : '',
+      aadhaarFileName:
+        typeof item.aadhaarFileName === 'string' ? item.aadhaarFileName : '',
+      panNumber: typeof item.panNumber === 'string' ? item.panNumber : '',
+      panFileDataUrl:
+        typeof item.panFileDataUrl === 'string' ? item.panFileDataUrl : '',
+      panFileName: typeof item.panFileName === 'string' ? item.panFileName : '',
       profileUpdatedAt:
         typeof item.profileUpdatedAt === 'string' ? item.profileUpdatedAt : '',
     }));
@@ -1038,10 +1090,20 @@ function verifyShopToken(token: string): ShopTokenPayload | null {
       payload.kind === 'customer' ||
       (payload.role !== 'admin' && payload.role !== 'staff') ||
       typeof payload.sub !== 'string' ||
+      typeof payload.iat !== 'number' ||
       typeof payload.exp !== 'number' ||
       payload.exp <= Date.now()
     ) {
       return null;
+    }
+    if (payload.role === 'admin') {
+      const claimed = readClaimedAdmin();
+      if (
+        claimed?.passwordUpdatedAtMs &&
+        payload.iat < claimed.passwordUpdatedAtMs
+      ) {
+        return null;
+      }
     }
     return payload as ShopTokenPayload;
   } catch {
@@ -1131,6 +1193,44 @@ function sanitizeStaffPhotoDataUrl(
   return { ok: true, value: trimmed };
 }
 
+function sanitizeStaffDocumentDataUrl(
+  raw: unknown,
+  label: string
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: '' };
+  if (typeof raw !== 'string') {
+    return { ok: false, error: `Invalid ${label} attachment format.` };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: '' };
+  if (trimmed.length > 220000) {
+    return {
+      ok: false,
+      error: `${label} attachment is too large (max ~160 KB PDF or compressed image).`,
+    };
+  }
+  if (
+    !/^data:(image\/(jpeg|jpg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/i.test(
+      trimmed
+    )
+  ) {
+    return {
+      ok: false,
+      error: `Only JPG, PNG, WebP images or PDF files are allowed for ${label}.`,
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+function sanitizeAttachmentFileName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .replace(/[^a-zA-Z0-9._\-\s]/g, '')
+    .replace(/\s+/g, '_')
+    .slice(0, 120);
+}
+
 function buildStaffProfileRecord(
   acc: StaffAccountRecord | undefined,
   stored: StaffEmployeeProfile | undefined,
@@ -1150,6 +1250,21 @@ function buildStaffProfileRecord(
     qualification: stored?.qualification ?? acc?.qualification ?? '',
     bio: stored?.bio ?? acc?.bio ?? '',
     photoDataUrl: stored?.photoDataUrl ?? acc?.photoDataUrl ?? '',
+    bankAccountHolderName:
+      stored?.bankAccountHolderName ?? acc?.bankAccountHolderName ?? '',
+    bankName: stored?.bankName ?? acc?.bankName ?? '',
+    bankAccountNumber: stored?.bankAccountNumber ?? acc?.bankAccountNumber ?? '',
+    bankIfscCode: stored?.bankIfscCode ?? acc?.bankIfscCode ?? '',
+    bankBranchName: stored?.bankBranchName ?? acc?.bankBranchName ?? '',
+    bankProofFileDataUrl:
+      stored?.bankProofFileDataUrl ?? acc?.bankProofFileDataUrl ?? '',
+    bankProofFileName: stored?.bankProofFileName ?? acc?.bankProofFileName ?? '',
+    aadhaarNumber: stored?.aadhaarNumber ?? acc?.aadhaarNumber ?? '',
+    aadhaarFileDataUrl: stored?.aadhaarFileDataUrl ?? acc?.aadhaarFileDataUrl ?? '',
+    aadhaarFileName: stored?.aadhaarFileName ?? acc?.aadhaarFileName ?? '',
+    panNumber: stored?.panNumber ?? acc?.panNumber ?? '',
+    panFileDataUrl: stored?.panFileDataUrl ?? acc?.panFileDataUrl ?? '',
+    panFileName: stored?.panFileName ?? acc?.panFileName ?? '',
     profileUpdatedAt: stored?.profileUpdatedAt ?? acc?.profileUpdatedAt ?? '',
   };
 }
@@ -1209,9 +1324,15 @@ export function createApiApp(): express.Express {
     },
   });
   const backupJsonParser = express.json({ limit: '6mb' });
+  const profileJsonParser = express.json({ limit: '2mb' });
   app.use((req, res, next) => {
     if (req.path === '/api/shop-data/restore-snapshot') {
       backupJsonParser(req, res, next);
+    } else if (
+      req.path === '/api/staff/profile' ||
+      req.path.startsWith('/api/admin/staff-profile/')
+    ) {
+      profileJsonParser(req, res, next);
     } else {
       defaultJsonParser(req, res, next);
     }
@@ -1377,11 +1498,7 @@ export function createApiApp(): express.Express {
   const handleShopAuthStatus = (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const envAdmin = getEnvAdminCredentials();
-    const envStaffUser = (process.env.SHOP_STAFF_USERNAME ?? '').trim();
-    const envStaffPass = process.env.SHOP_STAFF_PASSWORD ?? '';
-    const staffConfigured =
-      (envStaffUser.length > 0 && envStaffPass.length > 0) ||
-      readStaffAccounts().length > 0;
+    const staffConfigured = readStaffAccounts().length > 0;
     const claimed = readClaimedAdmin();
     const emailDeliveryConfigured = isEmailProviderConfigured();
 
@@ -1398,75 +1515,11 @@ export function createApiApp(): express.Express {
   app.get('/api/shop-auth/status', handleShopAuthStatus);
   app.get('/api/admin/status', handleShopAuthStatus);
 
-  app.post('/api/shop-auth/setup', (req, res) => {
-    const ip = req.ip || 'unknown';
-    if (!checkAuthRateLimit(ip, req.path)) {
-      res.status(429).json({
-        error: 'Too many attempts. Please wait a few minutes before trying again.',
-      });
-      return;
-    }
-
-    const envPass = process.env.SHOP_ADMIN_PASSWORD ?? '';
-    if (envPass.length > 0) {
-      res.status(409).json({
-        error: 'Shop credentials are already managed by environment secrets.',
-      });
-      return;
-    }
-
-    if (readClaimedAdmin()) {
-      res.status(409).json({
-        error: 'Shop admin account has already been claimed. Please sign in instead.',
-      });
-      return;
-    }
-
-    const body = req.body as { username?: unknown; password?: unknown } | undefined;
-    const username = typeof body?.username === 'string' ? body.username.trim() : '';
-    const password = typeof body?.password === 'string' ? body.password : '';
-
-    if (username.length < 3 || username.length > 60 || !/^[a-zA-Z0-9_@.-]+$/.test(username)) {
-      res.status(400).json({
-        error: 'Username must be 3-60 characters (letters, numbers, _, ., -, @).',
-      });
-      return;
-    }
-    if (password.length < 6 || password.length > 100) {
-      res.status(400).json({
-        error: 'Password must be between 6 and 100 characters.',
-      });
-      return;
-    }
-
-    const salt = crypto.randomBytes(16).toString('hex');
-    const passwordHash = crypto.scryptSync(password, salt, 64).toString('hex');
-
-    try {
-      writeClaimedAdminExclusive({
-        username,
-        salt,
-        passwordHash,
-        claimedAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        (error as { code?: string }).code === 'EEXIST'
-      ) {
-        res.status(409).json({
-          error: 'Shop admin account has already been claimed. Please sign in instead.',
-        });
-        return;
-      }
-      res.status(500).json({ error: 'Unable to store shop admin credentials.' });
-      return;
-    }
-
-    const token = signShopToken(username, 'admin');
-    res.status(201).json({ token, username, role: 'admin' });
+  app.post('/api/shop-auth/setup', (_req, res) => {
+    res.status(403).json({
+      error:
+        'Public Admin registration is disabled. Only the authorized Shop Admin can sign in.',
+    });
   });
 
   const handleAdminLogin = (req: Request, res: Response) => {
@@ -1482,19 +1535,25 @@ export function createApiApp(): express.Express {
     const username = typeof body?.username === 'string' ? body.username.trim() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
 
-    if (!username || !password) {
-      res.status(400).json({ error: 'Please enter both username and password.' });
+    if (!username || !password || username.length > 100 || password.length > 128) {
+      res.status(400).json({ error: 'Please enter a valid Admin username and password.' });
       return;
     }
 
     const verification = verifyActiveAdminCredentials(username, password);
     if (!verification.ok) {
-      res.status(401).json({ error: 'Incorrect admin username or password.' });
+      res.status(401).json({ error: 'Incorrect Admin username or password.' });
       return;
     }
 
     const token = signShopToken(verification.activeUsername, 'admin');
-    res.json({ token, username: verification.activeUsername, role: 'admin' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      token,
+      username: verification.activeUsername,
+      role: 'admin',
+      firebaseOwnerEmail: SHOP_OWNER_EMAIL,
+    });
   };
 
   app.post('/api/admin/login', handleAdminLogin);
@@ -1549,9 +1608,9 @@ export function createApiApp(): express.Express {
   app.post('/api/shop-auth/firebase-owner-login', handleFirebaseOwnerLogin);
   app.post('/api/admin/firebase-login', handleFirebaseOwnerLogin);
 
-  app.post('/api/shop-auth/forgot-password', async (req, res) => {
+  const handleAdminForgotPassword = async (req: Request, res: Response) => {
     const ip = req.ip || 'unknown';
-    if (!checkAuthRateLimit(ip, req.path)) {
+    if (!checkAuthRateLimit(ip, '/api/shop-auth/forgot-password')) {
       res.status(429).json({
         error: 'Too many reset requests. Please wait a few minutes before retrying.',
       });
@@ -1567,7 +1626,7 @@ export function createApiApp(): express.Express {
 
     if (email !== SHOP_OWNER_EMAIL) {
       res.status(403).json({
-        error: `Please enter the verified Shop Owner email address (${SHOP_OWNER_EMAIL}).`,
+        error: `Please enter the authorized Shop Owner email address (${SHOP_OWNER_EMAIL}).`,
       });
       return;
     }
@@ -1584,7 +1643,7 @@ export function createApiApp(): express.Express {
       const verifiedOwner = await verifyFirebaseOwnerIdToken(firebaseIdToken);
       if (!verifiedOwner) {
         res.status(403).json({
-          error: `Google verification failed. Sign in with ${SHOP_OWNER_EMAIL} to verify ownership.`,
+          error: `Owner verification failed. Please verify with ${SHOP_OWNER_EMAIL}.`,
         });
         return;
       }
@@ -1604,6 +1663,7 @@ export function createApiApp(): express.Express {
         ...records,
       ]);
 
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         ok: true,
         delivery: 'verified-google',
@@ -1615,21 +1675,6 @@ export function createApiApp(): express.Express {
     }
 
     if (isEmailProviderConfigured()) {
-      const records = readPasswordResetRecords();
-      writePasswordResetRecords([
-        {
-          id: crypto.randomUUID(),
-          tokenHash,
-          accountType: 'admin',
-          targetId: targetAdminUsername,
-          email: SHOP_OWNER_EMAIL,
-          expiresAt: Date.now() + 15 * 60 * 1000,
-          used: false,
-          createdAt: new Date().toISOString(),
-        },
-        ...records,
-      ]);
-
       const delivered = await sendPasswordResetEmail({
         toEmail: SHOP_OWNER_EMAIL,
         recipientName: 'Shop Admin',
@@ -1637,6 +1682,22 @@ export function createApiApp(): express.Express {
         accountType: 'admin',
       });
       if (delivered === 'sent') {
+        const records = readPasswordResetRecords();
+        writePasswordResetRecords([
+          {
+            id: crypto.randomUUID(),
+            tokenHash,
+            accountType: 'admin',
+            targetId: targetAdminUsername,
+            email: SHOP_OWNER_EMAIL,
+            expiresAt: Date.now() + 15 * 60 * 1000,
+            used: false,
+            createdAt: new Date().toISOString(),
+          },
+          ...records,
+        ]);
+
+        res.setHeader('Cache-Control', 'no-store');
         res.json({
           ok: true,
           delivery: 'email',
@@ -1648,14 +1709,17 @@ export function createApiApp(): express.Express {
     }
 
     res.status(403).json({
-      error: `Verify Shop Owner identity by clicking "Verify Owner Email via Google (${SHOP_OWNER_EMAIL})" below before issuing an Admin reset link.`,
+      error: `Email delivery could not send on this server. Click "Verify Owner Identity via Firebase (${SHOP_OWNER_EMAIL})" below to securely recover your Admin password.`,
       requiresGoogleVerification: true,
     });
-  });
+  };
 
-  app.post('/api/shop-auth/reset-password', (req, res) => {
+  app.post('/api/shop-auth/forgot-password', handleAdminForgotPassword);
+  app.post('/api/admin/forgot-password', handleAdminForgotPassword);
+
+  const handleAdminResetPassword = (req: Request, res: Response) => {
     const ip = req.ip || 'unknown';
-    if (!checkAuthRateLimit(ip, req.path)) {
+    if (!checkAuthRateLimit(ip, '/api/shop-auth/reset-password')) {
       res.status(429).json({
         error: 'Too many attempts. Please wait a few minutes before retrying.',
       });
@@ -1689,6 +1753,17 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'New password and confirm password do not match.' });
       return;
     }
+    if (
+      newUsernameRaw &&
+      (newUsernameRaw.length < 3 ||
+        newUsernameRaw.length > 60 ||
+        !/^[a-zA-Z0-9_@.-]+$/.test(newUsernameRaw))
+    ) {
+      res.status(400).json({
+        error: 'Admin username must be 3-60 characters (letters, numbers, _, ., -, @).',
+      });
+      return;
+    }
 
     const tokenHash = hashResetToken(rawToken);
     const records = readPasswordResetRecords();
@@ -1702,7 +1777,7 @@ export function createApiApp(): express.Express {
 
     if (!match) {
       res.status(400).json({
-        error: 'This Admin password reset link is invalid or has expired. Please request a new reset link.',
+        error: 'This Admin password reset link is invalid or has expired. Please request a new recovery token.',
       });
       return;
     }
@@ -1714,7 +1789,8 @@ export function createApiApp(): express.Express {
 
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = crypto.scryptSync(newPassword, salt, 64).toString('hex');
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const previousClaimed = readClaimedAdmin();
     const envFingerprint = getEnvAdminFingerprint(getEnvAdminCredentials());
 
@@ -1725,6 +1801,7 @@ export function createApiApp(): express.Express {
       claimedAt: previousClaimed?.claimedAt || nowIso,
       resetByOwner: true,
       resetAt: nowIso,
+      passwordUpdatedAtMs: nowMs,
       sourceEnvFingerprint: envFingerprint,
     });
 
@@ -1732,15 +1809,19 @@ export function createApiApp(): express.Express {
       records.map((rec) => (rec.id === match.id ? { ...rec, used: true } : rec))
     );
 
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       username: targetUsername,
     });
-  });
+  };
 
-  app.post('/api/shop-auth/change-password', (req, res) => {
+  app.post('/api/shop-auth/reset-password', handleAdminResetPassword);
+  app.post('/api/admin/reset-password', handleAdminResetPassword);
+
+  const handleAdminChangePassword = (req: Request, res: Response) => {
     const ip = req.ip || 'unknown';
-    if (!checkAuthRateLimit(ip, req.path)) {
+    if (!checkAuthRateLimit(ip, '/api/shop-auth/change-password')) {
       res.status(429).json({
         error: 'Too many attempts. Please wait a few minutes before retrying.',
       });
@@ -1792,6 +1873,12 @@ export function createApiApp(): express.Express {
       res.status(400).json({ error: 'New password and confirm password do not match.' });
       return;
     }
+    if (newPassword === currentPassword && !newUsernameRaw) {
+      res.status(400).json({
+        error: 'New password must be different from your current password.',
+      });
+      return;
+    }
     if (
       newUsernameRaw &&
       (newUsernameRaw.length < 3 ||
@@ -1817,7 +1904,8 @@ export function createApiApp(): express.Express {
     const targetUsername = newUsernameRaw || verification.activeUsername;
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = crypto.scryptSync(newPassword, salt, 64).toString('hex');
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
     writeAdminResetRecord({
       username: targetUsername,
@@ -1826,16 +1914,21 @@ export function createApiApp(): express.Express {
       claimedAt: claimed?.claimedAt || nowIso,
       resetByOwner: true,
       resetAt: nowIso,
+      passwordUpdatedAtMs: nowMs,
       sourceEnvFingerprint: verification.envFingerprint,
     });
 
     const token = isBearerAdmin ? signShopToken(targetUsername, 'admin') : undefined;
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       username: targetUsername,
       ...(token ? { token } : {}),
     });
-  });
+  };
+
+  app.post('/api/shop-auth/change-password', handleAdminChangePassword);
+  app.post('/api/admin/change-password', handleAdminChangePassword);
 
   app.post('/api/shop-auth/staff-login', (req, res) => {
     const ip = req.ip || 'unknown';
@@ -1855,28 +1948,15 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const envStaffUser = (process.env.SHOP_STAFF_USERNAME ?? '').trim();
-    const envStaffPass = process.env.SHOP_STAFF_PASSWORD ?? '';
     const staffAccounts = readStaffAccounts();
 
-    if (envStaffUser.length === 0 && staffAccounts.length === 0) {
+    if (staffAccounts.length === 0) {
       res.status(409).json({
         error:
           'No staff account is created yet. Ask the Shop Admin to sign in to Admin Portal and add a staff account.',
         staffSetupRequired: true,
       });
       return;
-    }
-
-    if (envStaffUser.length > 0 && envStaffPass.length > 0) {
-      if (
-        safeEqualStrings(username, envStaffUser) &&
-        safeEqualStrings(password, envStaffPass)
-      ) {
-        const token = signShopToken(envStaffUser, 'staff', envStaffUser);
-        res.json({ token, username: envStaffUser, fullName: envStaffUser, role: 'staff' });
-        return;
-      }
     }
 
     const matched = staffAccounts.find((acc) =>
@@ -1901,8 +1981,6 @@ export function createApiApp(): express.Express {
     requireShopBearerAuth,
     requireAdminOnly,
     (_req, res) => {
-      const envStaffUser = (process.env.SHOP_STAFF_USERNAME ?? '').trim();
-      const envStaffPass = process.env.SHOP_STAFF_PASSWORD ?? '';
       const store = readWorkspace();
       const accounts = readStaffAccounts().map((acc) => {
         const profile = buildStaffProfileRecord(
@@ -1918,8 +1996,7 @@ export function createApiApp(): express.Express {
       });
       res.json({
         accounts,
-        envStaffUsername:
-          envStaffUser.length > 0 && envStaffPass.length > 0 ? envStaffUser : null,
+        envStaffUsername: null,
       });
     }
   );
@@ -2455,6 +2532,9 @@ export function createApiApp(): express.Express {
           continue;
         }
         const photoCheck = sanitizeStaffPhotoDataUrl(prof.photoDataUrl);
+        const bankDocCheck = sanitizeStaffDocumentDataUrl(prof.bankProofFileDataUrl, 'Bank Proof');
+        const aadhaarDocCheck = sanitizeStaffDocumentDataUrl(prof.aadhaarFileDataUrl, 'Aadhaar');
+        const panDocCheck = sanitizeStaffDocumentDataUrl(prof.panFileDataUrl, 'PAN');
         store.staffProfiles[key] = {
           username: typeof prof.username === 'string' ? prof.username : key,
           fullName: typeof prof.fullName === 'string' ? prof.fullName.slice(0, 60) : key,
@@ -2481,6 +2561,38 @@ export function createApiApp(): express.Express {
               : '',
           bio: typeof prof.bio === 'string' ? prof.bio.slice(0, 240) : '',
           photoDataUrl: photoCheck.ok ? photoCheck.value : '',
+          bankAccountHolderName:
+            typeof prof.bankAccountHolderName === 'string'
+              ? prof.bankAccountHolderName.slice(0, 100)
+              : '',
+          bankName:
+            typeof prof.bankName === 'string' ? prof.bankName.slice(0, 100) : '',
+          bankAccountNumber:
+            typeof prof.bankAccountNumber === 'string'
+              ? prof.bankAccountNumber.replace(/\s+/g, '').slice(0, 30)
+              : '',
+          bankIfscCode:
+            typeof prof.bankIfscCode === 'string'
+              ? prof.bankIfscCode.trim().toUpperCase().slice(0, 15)
+              : '',
+          bankBranchName:
+            typeof prof.bankBranchName === 'string'
+              ? prof.bankBranchName.slice(0, 100)
+              : '',
+          bankProofFileDataUrl: bankDocCheck.ok ? bankDocCheck.value : '',
+          bankProofFileName: sanitizeAttachmentFileName(prof.bankProofFileName),
+          aadhaarNumber:
+            typeof prof.aadhaarNumber === 'string'
+              ? prof.aadhaarNumber.replace(/\D/g, '').slice(0, 12)
+              : '',
+          aadhaarFileDataUrl: aadhaarDocCheck.ok ? aadhaarDocCheck.value : '',
+          aadhaarFileName: sanitizeAttachmentFileName(prof.aadhaarFileName),
+          panNumber:
+            typeof prof.panNumber === 'string'
+              ? prof.panNumber.trim().toUpperCase().slice(0, 10)
+              : '',
+          panFileDataUrl: panDocCheck.ok ? panDocCheck.value : '',
+          panFileName: sanitizeAttachmentFileName(prof.panFileName),
           profileUpdatedAt:
             typeof prof.profileUpdatedAt === 'string' ? prof.profileUpdatedAt : '',
         };
@@ -2636,6 +2748,276 @@ export function createApiApp(): express.Express {
     }
   );
 
+  const handleUpdateStaffProfile = (
+    username: string,
+    rawBody: unknown,
+    res: Response
+  ) => {
+    const body = rawBody as
+      | {
+          fullName?: unknown;
+          phone?: unknown;
+          designation?: unknown;
+          email?: unknown;
+          dateOfBirth?: unknown;
+          joiningDate?: unknown;
+          bloodGroup?: unknown;
+          address?: unknown;
+          emergencyContact?: unknown;
+          qualification?: unknown;
+          bio?: unknown;
+          photoDataUrl?: unknown;
+          bankAccountHolderName?: unknown;
+          bankName?: unknown;
+          bankAccountNumber?: unknown;
+          bankIfscCode?: unknown;
+          bankBranchName?: unknown;
+          bankProofFileDataUrl?: unknown;
+          bankProofFileName?: unknown;
+          aadhaarNumber?: unknown;
+          aadhaarFileDataUrl?: unknown;
+          aadhaarFileName?: unknown;
+          panNumber?: unknown;
+          panFileDataUrl?: unknown;
+          panFileName?: unknown;
+        }
+      | undefined;
+
+    const fullName =
+      typeof body?.fullName === 'string' ? body.fullName.trim().slice(0, 60) : '';
+    if (fullName.length < 2) {
+      res.status(400).json({ error: 'Please enter Full Name (min 2 letters).' });
+      return;
+    }
+
+    const rawPhone = typeof body?.phone === 'string' ? body.phone.trim() : '';
+    const normalizedPhone = rawPhone ? normalizeServerIndianPhone(rawPhone) : '';
+    if (normalizedPhone && !/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      res.status(400).json({
+        error: 'Please enter a valid 10-digit Indian mobile number.',
+      });
+      return;
+    }
+
+    const designation =
+      (typeof body?.designation === 'string' ? body.designation.trim() : '') ||
+      'Counter Staff';
+    const email =
+      typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (email && !isValidEmail(email)) {
+      res.status(400).json({ error: 'Please enter a valid Email ID.' });
+      return;
+    }
+
+    const dateOfBirth =
+      typeof body?.dateOfBirth === 'string' ? body.dateOfBirth.trim() : '';
+    if (dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+      res.status(400).json({ error: 'Invalid Date of Birth format.' });
+      return;
+    }
+
+    const joiningDate =
+      typeof body?.joiningDate === 'string' ? body.joiningDate.trim() : '';
+    if (joiningDate && !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate)) {
+      res.status(400).json({ error: 'Invalid Joining Date format.' });
+      return;
+    }
+
+    const bloodGroup =
+      typeof body?.bloodGroup === 'string' ? body.bloodGroup.trim().slice(0, 12) : '';
+    const address =
+      typeof body?.address === 'string' ? body.address.trim().slice(0, 240) : '';
+    const rawEmergency =
+      typeof body?.emergencyContact === 'string' ? body.emergencyContact.trim() : '';
+    const emergencyContact = rawEmergency
+      ? normalizeServerIndianPhone(rawEmergency) || rawEmergency.slice(0, 20)
+      : '';
+    const qualification =
+      typeof body?.qualification === 'string'
+        ? body.qualification.trim().slice(0, 100)
+        : '';
+    const bio = typeof body?.bio === 'string' ? body.bio.trim().slice(0, 240) : '';
+
+    // Bank Account Details validation
+    const bankAccountHolderName =
+      typeof body?.bankAccountHolderName === 'string'
+        ? body.bankAccountHolderName.trim().slice(0, 100)
+        : '';
+    const bankName =
+      typeof body?.bankName === 'string' ? body.bankName.trim().slice(0, 100) : '';
+    const bankAccountNumber =
+      typeof body?.bankAccountNumber === 'string'
+        ? body.bankAccountNumber.replace(/\s+/g, '').trim()
+        : '';
+    if (bankAccountNumber && !/^\d{9,20}$/.test(bankAccountNumber)) {
+      res.status(400).json({
+        error: 'Bank Account Number must contain 9 to 20 digits.',
+      });
+      return;
+    }
+    const bankIfscCode =
+      typeof body?.bankIfscCode === 'string'
+        ? body.bankIfscCode.replace(/\s+/g, '').trim().toUpperCase()
+        : '';
+    if (bankIfscCode && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(bankIfscCode)) {
+      res.status(400).json({
+        error: 'Please enter a valid 11-character Bank IFSC Code (e.g., CIUB0000123).',
+      });
+      return;
+    }
+    const bankBranchName =
+      typeof body?.bankBranchName === 'string'
+        ? body.bankBranchName.trim().slice(0, 100)
+        : '';
+
+    // Aadhaar & PAN validation
+    const aadhaarNumber =
+      typeof body?.aadhaarNumber === 'string'
+        ? body.aadhaarNumber.replace(/[\s-]+/g, '').trim()
+        : '';
+    if (aadhaarNumber && !/^\d{12}$/.test(aadhaarNumber)) {
+      res.status(400).json({
+        error: 'Aadhaar Card Number must be exactly 12 digits.',
+      });
+      return;
+    }
+
+    const panNumber =
+      typeof body?.panNumber === 'string'
+        ? body.panNumber.replace(/\s+/g, '').trim().toUpperCase()
+        : '';
+    if (panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber)) {
+      res.status(400).json({
+        error: 'PAN Card Number must be 10 characters (e.g., ABCDE1234F).',
+      });
+      return;
+    }
+
+    const photoCheck = sanitizeStaffPhotoDataUrl(body?.photoDataUrl);
+    if (!photoCheck.ok) {
+      res.status(400).json({ error: photoCheck.error });
+      return;
+    }
+
+    const bankDocCheck = sanitizeStaffDocumentDataUrl(
+      body?.bankProofFileDataUrl,
+      'Bank Account Proof'
+    );
+    if (!bankDocCheck.ok) {
+      res.status(400).json({ error: bankDocCheck.error });
+      return;
+    }
+
+    const aadhaarDocCheck = sanitizeStaffDocumentDataUrl(
+      body?.aadhaarFileDataUrl,
+      'Aadhaar Card'
+    );
+    if (!aadhaarDocCheck.ok) {
+      res.status(400).json({ error: aadhaarDocCheck.error });
+      return;
+    }
+
+    const panDocCheck = sanitizeStaffDocumentDataUrl(body?.panFileDataUrl, 'PAN Card');
+    if (!panDocCheck.ok) {
+      res.status(400).json({ error: panDocCheck.error });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const store = readWorkspace();
+    const accounts = readStaffAccounts();
+    const existingIdx = accounts.findIndex(
+      (acc) => acc.username.toLowerCase() === username.toLowerCase()
+    );
+    const existingAccount = existingIdx >= 0 ? accounts[existingIdx] : undefined;
+
+    const canonicalUsername = existingAccount?.username || username;
+    const finalPhone = normalizedPhone || existingAccount?.phone || '';
+
+    const nextProfile: StaffEmployeeProfile = {
+      username: canonicalUsername,
+      fullName,
+      phone: finalPhone,
+      designation: designation.slice(0, 60),
+      email,
+      dateOfBirth,
+      joiningDate,
+      bloodGroup,
+      address,
+      emergencyContact,
+      qualification,
+      bio,
+      photoDataUrl: photoCheck.value,
+      bankAccountHolderName,
+      bankName,
+      bankAccountNumber,
+      bankIfscCode,
+      bankBranchName,
+      bankProofFileDataUrl: bankDocCheck.value,
+      bankProofFileName: bankDocCheck.value
+        ? sanitizeAttachmentFileName(body?.bankProofFileName) || 'bank-proof'
+        : '',
+      aadhaarNumber,
+      aadhaarFileDataUrl: aadhaarDocCheck.value,
+      aadhaarFileName: aadhaarDocCheck.value
+        ? sanitizeAttachmentFileName(body?.aadhaarFileName) || 'aadhaar-card'
+        : '',
+      panNumber,
+      panFileDataUrl: panDocCheck.value,
+      panFileName: panDocCheck.value
+        ? sanitizeAttachmentFileName(body?.panFileName) || 'pan-card'
+        : '',
+      profileUpdatedAt: nowIso,
+    };
+
+    store.staffProfiles[canonicalUsername.toLowerCase()] = nextProfile;
+    writeWorkspace(store);
+
+    if (existingAccount && existingIdx >= 0) {
+      const updatedAccounts = accounts.map((acc, idx) =>
+        idx === existingIdx
+          ? {
+              ...acc,
+              fullName: nextProfile.fullName,
+              phone: nextProfile.phone,
+              designation: nextProfile.designation,
+              email: nextProfile.email,
+              dateOfBirth: nextProfile.dateOfBirth,
+              joiningDate: nextProfile.joiningDate,
+              bloodGroup: nextProfile.bloodGroup,
+              address: nextProfile.address,
+              emergencyContact: nextProfile.emergencyContact,
+              qualification: nextProfile.qualification,
+              bio: nextProfile.bio,
+              photoDataUrl: nextProfile.photoDataUrl,
+              bankAccountHolderName: nextProfile.bankAccountHolderName,
+              bankName: nextProfile.bankName,
+              bankAccountNumber: nextProfile.bankAccountNumber,
+              bankIfscCode: nextProfile.bankIfscCode,
+              bankBranchName: nextProfile.bankBranchName,
+              bankProofFileDataUrl: nextProfile.bankProofFileDataUrl,
+              bankProofFileName: nextProfile.bankProofFileName,
+              aadhaarNumber: nextProfile.aadhaarNumber,
+              aadhaarFileDataUrl: nextProfile.aadhaarFileDataUrl,
+              aadhaarFileName: nextProfile.aadhaarFileName,
+              panNumber: nextProfile.panNumber,
+              panFileDataUrl: nextProfile.panFileDataUrl,
+              panFileName: nextProfile.panFileName,
+              profileUpdatedAt: nextProfile.profileUpdatedAt,
+            }
+          : acc
+      );
+      writeStaffAccounts(updatedAccounts);
+    }
+
+    res.json({
+      profile: {
+        ...nextProfile,
+        baseSalary: existingAccount?.baseSalary ?? 0,
+      },
+    });
+  };
+
   app.put(
     '/api/staff/profile',
     requireShopBearerAuth,
@@ -2645,148 +3027,21 @@ export function createApiApp(): express.Express {
         res.status(401).json({ error: 'Staff session missing.' });
         return;
       }
+      handleUpdateStaffProfile(username, req.body, res);
+    }
+  );
 
-      const body = req.body as
-        | {
-            fullName?: unknown;
-            phone?: unknown;
-            designation?: unknown;
-            email?: unknown;
-            dateOfBirth?: unknown;
-            joiningDate?: unknown;
-            bloodGroup?: unknown;
-            address?: unknown;
-            emergencyContact?: unknown;
-            qualification?: unknown;
-            bio?: unknown;
-            photoDataUrl?: unknown;
-          }
-        | undefined;
-
-      const fullName =
-        typeof body?.fullName === 'string' ? body.fullName.trim().slice(0, 60) : '';
-      if (fullName.length < 2) {
-        res.status(400).json({ error: 'Please enter your Full Name (min 2 letters).' });
+  app.put(
+    '/api/admin/staff-profile/:username',
+    requireShopBearerAuth,
+    requireAdminOnly,
+    (req: AuthenticatedShopRequest, res) => {
+      const rawParam = typeof req.params.username === 'string' ? req.params.username.trim() : '';
+      if (!rawParam || rawParam.length < 2 || rawParam.length > 60) {
+        res.status(400).json({ error: 'Valid staff username is required.' });
         return;
       }
-
-      const rawPhone =
-        typeof body?.phone === 'string' ? body.phone.trim() : '';
-      const normalizedPhone = rawPhone ? normalizeServerIndianPhone(rawPhone) : '';
-      if (normalizedPhone && !/^[6-9]\d{9}$/.test(normalizedPhone)) {
-        res.status(400).json({
-          error: 'Please enter a valid 10-digit Indian mobile number.',
-        });
-        return;
-      }
-
-      const designation =
-        (typeof body?.designation === 'string' ? body.designation.trim() : '') ||
-        'Counter Staff';
-      const email =
-        typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-      if (email && !isValidEmail(email)) {
-        res.status(400).json({ error: 'Please enter a valid Email ID.' });
-        return;
-      }
-
-      const dateOfBirth =
-        typeof body?.dateOfBirth === 'string' ? body.dateOfBirth.trim() : '';
-      if (dateOfBirth && !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
-        res.status(400).json({ error: 'Invalid Date of Birth format.' });
-        return;
-      }
-
-      const joiningDate =
-        typeof body?.joiningDate === 'string' ? body.joiningDate.trim() : '';
-      if (joiningDate && !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate)) {
-        res.status(400).json({ error: 'Invalid Joining Date format.' });
-        return;
-      }
-
-      const bloodGroup =
-        typeof body?.bloodGroup === 'string' ? body.bloodGroup.trim().slice(0, 12) : '';
-      const address =
-        typeof body?.address === 'string' ? body.address.trim().slice(0, 240) : '';
-      const rawEmergency =
-        typeof body?.emergencyContact === 'string' ? body.emergencyContact.trim() : '';
-      const emergencyContact = rawEmergency
-        ? normalizeServerIndianPhone(rawEmergency) || rawEmergency.slice(0, 20)
-        : '';
-      const qualification =
-        typeof body?.qualification === 'string'
-          ? body.qualification.trim().slice(0, 100)
-          : '';
-      const bio =
-        typeof body?.bio === 'string' ? body.bio.trim().slice(0, 240) : '';
-
-      const photoCheck = sanitizeStaffPhotoDataUrl(body?.photoDataUrl);
-      if (!photoCheck.ok) {
-        res.status(400).json({ error: photoCheck.error });
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-      const store = readWorkspace();
-      const accounts = readStaffAccounts();
-      const existingIdx = accounts.findIndex(
-        (acc) => acc.username.toLowerCase() === username.toLowerCase()
-      );
-      const existingAccount = existingIdx >= 0 ? accounts[existingIdx] : undefined;
-
-      const canonicalUsername = existingAccount?.username || username;
-      const finalPhone = normalizedPhone || existingAccount?.phone || '';
-
-      const nextProfile: StaffEmployeeProfile = {
-        username: canonicalUsername,
-        fullName,
-        phone: finalPhone,
-        designation: designation.slice(0, 60),
-        email,
-        dateOfBirth,
-        joiningDate,
-        bloodGroup,
-        address,
-        emergencyContact,
-        qualification,
-        bio,
-        photoDataUrl: photoCheck.value,
-        profileUpdatedAt: nowIso,
-      };
-
-      store.staffProfiles[canonicalUsername.toLowerCase()] = nextProfile;
-      writeWorkspace(store);
-
-      if (existingAccount && existingIdx >= 0) {
-        const updatedAccounts = accounts.map((acc, idx) =>
-          idx === existingIdx
-            ? {
-                ...acc,
-                fullName: nextProfile.fullName,
-                phone: nextProfile.phone,
-                designation: nextProfile.designation,
-                email: nextProfile.email,
-                dateOfBirth: nextProfile.dateOfBirth,
-                joiningDate: nextProfile.joiningDate,
-                bloodGroup: nextProfile.bloodGroup,
-                address: nextProfile.address,
-                emergencyContact: nextProfile.emergencyContact,
-                qualification: nextProfile.qualification,
-                bio: nextProfile.bio,
-                photoDataUrl: nextProfile.photoDataUrl,
-                profileUpdatedAt: nextProfile.profileUpdatedAt,
-              }
-            : acc
-        );
-        writeStaffAccounts(updatedAccounts);
-      }
-
-      res.json({
-        profile: {
-          ...nextProfile,
-          baseSalary: existingAccount?.baseSalary ?? 0,
-        },
-      });
+      handleUpdateStaffProfile(rawParam, req.body, res);
     }
   );
 
@@ -2930,8 +3185,6 @@ export function createApiApp(): express.Express {
     requireAdminOnly,
     (_req, res) => {
       res.setHeader('Cache-Control', 'no-store');
-      const envStaffUser = (process.env.SHOP_STAFF_USERNAME ?? '').trim();
-      const envStaffPass = process.env.SHOP_STAFF_PASSWORD ?? '';
       const store = readWorkspace();
       const staffAccounts = readStaffAccounts().map((acc) => {
         const profile = buildStaffProfileRecord(
@@ -2946,11 +3199,6 @@ export function createApiApp(): express.Express {
         };
       });
 
-      const envStaffActive = envStaffUser.length > 0 && envStaffPass.length > 0;
-      const envStaffProfile = envStaffActive
-        ? resolveStaffMetadata(envStaffUser, store)
-        : null;
-
       const attendance = Object.values(store.attendance)
         .filter((rec) => (rec as unknown as Record<string, unknown>)?.isArchived !== true)
         .sort((a, b) => b.date.localeCompare(a.date) || b.createdAtMillis - a.createdAtMillis);
@@ -2961,8 +3209,8 @@ export function createApiApp(): express.Express {
       res.json({
         todayIst: getTodayIstDate(),
         staffAccounts,
-        envStaffUsername: envStaffActive ? envStaffUser : null,
-        envStaffProfile,
+        envStaffUsername: null,
+        envStaffProfile: null,
         attendance,
         payslips,
       });

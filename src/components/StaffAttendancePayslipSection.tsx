@@ -6,19 +6,23 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  CreditCard,
   Download,
   Droplets,
   FileText,
   GraduationCap,
   History,
+  Landmark,
   Lock,
   Mail,
   MapPin,
+  Paperclip,
   Pencil,
   Phone,
   Printer,
   RefreshCw,
   Save,
+  ShieldCheck,
   Trash2,
   UserCircle2,
   X,
@@ -47,10 +51,19 @@ import {
   type StaffPayslipRecord,
 } from '../utils/shopWorkspaceApi';
 import {
+  formatAadhaarDisplay,
+  processStaffDocumentFile,
+} from '../utils/staffDocumentAttachment';
+import {
   MonthlyAttendanceCalendar,
   computeCalendarMonthStats,
 } from './MonthlyAttendanceCalendar';
 import { PayslipPrintModal } from './PayslipPrintModal';
+import {
+  StaffDocumentPreviewModal,
+  StaffDocumentUploadCard,
+  type StaffPreviewDocument,
+} from './StaffDocumentUploadCard';
 
 const BLOOD_GROUPS = ['', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] as const;
 
@@ -176,6 +189,23 @@ export function StaffAttendancePayslipSection() {
   const [profAddress, setProfAddress] = useState('');
   const [profBio, setProfBio] = useState('');
   const [profPhotoDataUrl, setProfPhotoDataUrl] = useState('');
+  const [profBankHolderName, setProfBankHolderName] = useState('');
+  const [profBankName, setProfBankName] = useState('');
+  const [profBankAccountNumber, setProfBankAccountNumber] = useState('');
+  const [profBankIfscCode, setProfBankIfscCode] = useState('');
+  const [profBankBranchName, setProfBankBranchName] = useState('');
+  const [profBankProofDataUrl, setProfBankProofDataUrl] = useState('');
+  const [profBankProofFileName, setProfBankProofFileName] = useState('');
+  const [profAadhaarNumber, setProfAadhaarNumber] = useState('');
+  const [profAadhaarFileDataUrl, setProfAadhaarFileDataUrl] = useState('');
+  const [profAadhaarFileName, setProfAadhaarFileName] = useState('');
+  const [profPanNumber, setProfPanNumber] = useState('');
+  const [profPanFileDataUrl, setProfPanFileDataUrl] = useState('');
+  const [profPanFileName, setProfPanFileName] = useState('');
+  const [processingDocType, setProcessingDocType] = useState<'bank' | 'aadhaar' | 'pan' | null>(
+    null
+  );
+  const [previewDoc, setPreviewDoc] = useState<StaffPreviewDocument | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const syncProfileForm = useCallback((profile: StaffEmployeeProfile) => {
@@ -191,6 +221,19 @@ export function StaffAttendancePayslipSection() {
     setProfAddress(profile.address || '');
     setProfBio(profile.bio || '');
     setProfPhotoDataUrl(profile.photoDataUrl || '');
+    setProfBankHolderName(profile.bankAccountHolderName || '');
+    setProfBankName(profile.bankName || '');
+    setProfBankAccountNumber(profile.bankAccountNumber || '');
+    setProfBankIfscCode(profile.bankIfscCode || '');
+    setProfBankBranchName(profile.bankBranchName || '');
+    setProfBankProofDataUrl(profile.bankProofFileDataUrl || '');
+    setProfBankProofFileName(profile.bankProofFileName || '');
+    setProfAadhaarNumber(profile.aadhaarNumber || '');
+    setProfAadhaarFileDataUrl(profile.aadhaarFileDataUrl || '');
+    setProfAadhaarFileName(profile.aadhaarFileName || '');
+    setProfPanNumber(profile.panNumber || '');
+    setProfPanFileDataUrl(profile.panFileDataUrl || '');
+    setProfPanFileName(profile.panFileName || '');
   }, []);
 
   const loadPortalData = useCallback(async () => {
@@ -208,15 +251,39 @@ export function StaffAttendancePayslipSection() {
       const staffKey = (data.staffProfile.username || shopAdminUsername || '').toLowerCase();
       const vaultProfile = staffKey ? vault.staffProfiles[staffKey] : undefined;
       const serverProfileHasData = Boolean(
-        data.staffProfile.profileUpdatedAt || data.staffProfile.photoDataUrl
+        data.staffProfile.profileUpdatedAt ||
+          data.staffProfile.photoDataUrl ||
+          data.staffProfile.bankAccountNumber ||
+          data.staffProfile.aadhaarNumber ||
+          data.staffProfile.panNumber
       );
-      const effectiveProfile =
+      const effectiveProfile: StaffEmployeeProfile =
         !serverProfileHasData && vaultProfile?.profileUpdatedAt
           ? { ...data.staffProfile, ...vaultProfile }
           : {
               ...data.staffProfile,
               photoDataUrl:
                 data.staffProfile.photoDataUrl || vaultProfile?.photoDataUrl || '',
+              bankProofFileDataUrl:
+                data.staffProfile.bankProofFileDataUrl ||
+                vaultProfile?.bankProofFileDataUrl ||
+                '',
+              bankProofFileName:
+                data.staffProfile.bankProofFileName ||
+                vaultProfile?.bankProofFileName ||
+                '',
+              aadhaarFileDataUrl:
+                data.staffProfile.aadhaarFileDataUrl ||
+                vaultProfile?.aadhaarFileDataUrl ||
+                '',
+              aadhaarFileName:
+                data.staffProfile.aadhaarFileName ||
+                vaultProfile?.aadhaarFileName ||
+                '',
+              panFileDataUrl:
+                data.staffProfile.panFileDataUrl || vaultProfile?.panFileDataUrl || '',
+              panFileName:
+                data.staffProfile.panFileName || vaultProfile?.panFileName || '',
             };
 
       const vaultMyAttendance = vault.attendance.filter(
@@ -387,6 +454,37 @@ export function StaffAttendancePayslipSection() {
     }
   };
 
+  const handleDocumentFileSelect = async (
+    docType: 'bank' | 'aadhaar' | 'pan',
+    file: File
+  ) => {
+    setProcessingDocType(docType);
+    setError(null);
+    try {
+      const fallbackBase =
+        docType === 'bank'
+          ? 'bank-passbook'
+          : docType === 'aadhaar'
+            ? 'aadhaar-card'
+            : 'pan-card';
+      const processed = await processStaffDocumentFile(file, fallbackBase);
+      if (docType === 'bank') {
+        setProfBankProofDataUrl(processed.dataUrl);
+        setProfBankProofFileName(processed.fileName);
+      } else if (docType === 'aadhaar') {
+        setProfAadhaarFileDataUrl(processed.dataUrl);
+        setProfAadhaarFileName(processed.fileName);
+      } else {
+        setProfPanFileDataUrl(processed.dataUrl);
+        setProfPanFileName(processed.fileName);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not attach the selected file.');
+    } finally {
+      setProcessingDocType(null);
+    }
+  };
+
   const handleSaveProfileSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!shopBearerToken) return;
@@ -394,6 +492,28 @@ export function StaffAttendancePayslipSection() {
       setError('Please enter your Full Name (at least 2 letters).');
       return;
     }
+
+    const cleanedAccNo = profBankAccountNumber.replace(/\s+/g, '').trim();
+    if (cleanedAccNo && !/^\d{9,20}$/.test(cleanedAccNo)) {
+      setError('Bank Account Number must contain 9 to 20 digits.');
+      return;
+    }
+    const cleanedIfsc = profBankIfscCode.replace(/\s+/g, '').trim().toUpperCase();
+    if (cleanedIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanedIfsc)) {
+      setError('Please enter a valid 11-character Bank IFSC Code (e.g., CIUB0000123).');
+      return;
+    }
+    const cleanedAadhaar = profAadhaarNumber.replace(/[\s-]+/g, '').trim();
+    if (cleanedAadhaar && !/^\d{12}$/.test(cleanedAadhaar)) {
+      setError('Aadhaar Card Number must be exactly 12 digits.');
+      return;
+    }
+    const cleanedPan = profPanNumber.replace(/\s+/g, '').trim().toUpperCase();
+    if (cleanedPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanedPan)) {
+      setError('PAN Card Number must be 10 characters (e.g., ABCDE1234F).');
+      return;
+    }
+
     setSavingProfile(true);
     setError(null);
     setFeedback(null);
@@ -411,6 +531,19 @@ export function StaffAttendancePayslipSection() {
         qualification: profQualification.trim(),
         bio: profBio.trim(),
         photoDataUrl: profPhotoDataUrl,
+        bankAccountHolderName: profBankHolderName.trim(),
+        bankName: profBankName.trim(),
+        bankAccountNumber: cleanedAccNo,
+        bankIfscCode: cleanedIfsc,
+        bankBranchName: profBankBranchName.trim(),
+        bankProofFileDataUrl: profBankProofDataUrl,
+        bankProofFileName: profBankProofDataUrl ? profBankProofFileName.trim() : '',
+        aadhaarNumber: cleanedAadhaar,
+        aadhaarFileDataUrl: profAadhaarFileDataUrl,
+        aadhaarFileName: profAadhaarFileDataUrl ? profAadhaarFileName.trim() : '',
+        panNumber: cleanedPan,
+        panFileDataUrl: profPanFileDataUrl,
+        panFileName: profPanFileDataUrl ? profPanFileName.trim() : '',
       });
       setStaffProfile(saved);
       syncProfileForm(saved);
@@ -422,7 +555,9 @@ export function StaffAttendancePayslipSection() {
         },
       });
       setProfileEditorOpen(false);
-      setFeedback('Employee profile & photo saved! Admin can now view your profile in Admin Portal.');
+      setFeedback(
+        'Employee profile, bank details & KYC documents saved! Admin can now view and download them in Admin Portal.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save employee profile.');
     } finally {
@@ -437,8 +572,16 @@ export function StaffAttendancePayslipSection() {
       staffProfile?.profileUpdatedAt ||
       staffProfile?.email ||
       staffProfile?.address ||
-      staffProfile?.joiningDate
+      staffProfile?.joiningDate ||
+      staffProfile?.bankAccountNumber ||
+      staffProfile?.aadhaarNumber ||
+      staffProfile?.panNumber
   );
+  const attachedDocsCount = [
+    staffProfile?.bankProofFileDataUrl,
+    staffProfile?.aadhaarFileDataUrl,
+    staffProfile?.panFileDataUrl,
+  ].filter(Boolean).length;
 
   return (
     <section
@@ -621,6 +764,58 @@ export function StaffAttendancePayslipSection() {
                     </span>
                   )}
                 </div>
+
+                {/* Bank, Aadhaar & PAN Summary Strip */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1.5 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
+                      staffProfile?.bankAccountNumber
+                        ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                    }`}
+                  >
+                    <Landmark className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      {staffProfile?.bankAccountNumber
+                        ? `${staffProfile.bankName || 'Bank'} · A/C ${staffProfile.bankAccountNumber}`
+                        : 'Bank A/C Pending'}
+                    </span>
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
+                      staffProfile?.aadhaarNumber
+                        ? 'bg-blue-50 text-blue-900 border border-blue-200'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">
+                      {staffProfile?.aadhaarNumber
+                        ? `Aadhaar: ${formatAadhaarDisplay(staffProfile.aadhaarNumber)}`
+                        : 'Aadhaar Pending'}
+                    </span>
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
+                      staffProfile?.panNumber
+                        ? 'bg-violet-50 text-violet-900 border border-violet-200'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                    }`}
+                  >
+                    <CreditCard className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="font-mono">
+                      {staffProfile?.panNumber ? `PAN: ${staffProfile.panNumber}` : 'PAN Pending'}
+                    </span>
+                  </span>
+                  {attachedDocsCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-900">
+                      <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>
+                        {attachedDocsCount} File{attachedDocsCount > 1 ? 's' : ''} Attached
+                      </span>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -644,7 +839,9 @@ export function StaffAttendancePayslipSection() {
                 <>
                   <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
-                    {hasSavedProfile ? 'Edit Employee Profile & Photo' : 'Create Employee Profile & Photo'}
+                    {hasSavedProfile
+                      ? 'Edit Profile, Bank & KYC'
+                      : 'Complete Profile, Bank & KYC'}
                   </span>
                 </>
               )}
@@ -934,6 +1131,244 @@ export function StaffAttendancePayslipSection() {
                 </div>
               </div>
 
+              {/* Bank Account Details & Passbook / Cheque Attachment */}
+              <div className="space-y-4 rounded-2xl border border-emerald-200/80 bg-emerald-50/35 p-4 sm:p-5">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                    <Landmark className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h5 className="font-display text-sm font-bold text-slate-950">
+                      Bank Account Details
+                    </h5>
+                    <p className="text-[11px] text-slate-600">
+                      Enter your salary bank account details and attach Passbook front page or Cancelled Cheque.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="staff-bank-holder"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Account Holder Name
+                    </label>
+                    <input
+                      id="staff-bank-holder"
+                      type="text"
+                      value={profBankHolderName}
+                      onChange={(e) => setProfBankHolderName(e.target.value)}
+                      placeholder="Name as in bank passbook"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="staff-bank-name"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Bank Name
+                    </label>
+                    <input
+                      id="staff-bank-name"
+                      type="text"
+                      value={profBankName}
+                      onChange={(e) => setProfBankName(e.target.value)}
+                      placeholder="e.g., Indian Bank, SBI, CUB"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="staff-bank-acc"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Account Number
+                    </label>
+                    <input
+                      id="staff-bank-acc"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={22}
+                      value={profBankAccountNumber}
+                      onChange={(e) =>
+                        setProfBankAccountNumber(e.target.value.replace(/[^\d\s]/g, ''))
+                      }
+                      placeholder="Enter 9–20 digit A/C number"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="staff-bank-ifsc"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      IFSC Code
+                    </label>
+                    <input
+                      id="staff-bank-ifsc"
+                      type="text"
+                      maxLength={11}
+                      value={profBankIfscCode}
+                      onChange={(e) =>
+                        setProfBankIfscCode(
+                          e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+                        )
+                      }
+                      placeholder="e.g., IDIB000P045"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm uppercase text-slate-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="staff-bank-branch"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Branch Name
+                    </label>
+                    <input
+                      id="staff-bank-branch"
+                      type="text"
+                      value={profBankBranchName}
+                      onChange={(e) => setProfBankBranchName(e.target.value)}
+                      placeholder="e.g., Pavoorchatram Branch"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <StaffDocumentUploadCard
+                  label="Bank Passbook / Cancelled Cheque File"
+                  helperText="Attach JPG, PNG, WebP photo or PDF (max 160 KB)"
+                  dataUrl={profBankProofDataUrl}
+                  fileName={profBankProofFileName}
+                  busy={processingDocType === 'bank'}
+                  accent="emerald"
+                  onFileSelected={(file) => void handleDocumentFileSelect('bank', file)}
+                  onRemove={() => {
+                    setProfBankProofDataUrl('');
+                    setProfBankProofFileName('');
+                  }}
+                  onPreview={(doc) => setPreviewDoc(doc)}
+                />
+              </div>
+
+              {/* Aadhaar Card & PAN Card Details + File Attachments */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Aadhaar Card */}
+                <div className="space-y-3.5 rounded-2xl border border-blue-200/80 bg-blue-50/35 p-4 sm:p-5">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h5 className="font-display text-sm font-bold text-slate-950">
+                        Aadhaar Card Details
+                      </h5>
+                      <p className="text-[11px] text-slate-600">
+                        Enter 12-digit Aadhaar number and attach Aadhaar card copy.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="staff-aadhaar-no"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Aadhaar Card Number (12 Digits)
+                    </label>
+                    <input
+                      id="staff-aadhaar-no"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={profAadhaarNumber}
+                      onChange={(e) =>
+                        setProfAadhaarNumber(e.target.value.replace(/[^\d\s-]/g, ''))
+                      }
+                      placeholder="XXXX XXXX XXXX"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <StaffDocumentUploadCard
+                    label="Aadhaar Card File Attachment"
+                    helperText="Attach Aadhaar photo (JPG/PNG/WebP) or PDF"
+                    dataUrl={profAadhaarFileDataUrl}
+                    fileName={profAadhaarFileName}
+                    busy={processingDocType === 'aadhaar'}
+                    accent="blue"
+                    onFileSelected={(file) => void handleDocumentFileSelect('aadhaar', file)}
+                    onRemove={() => {
+                      setProfAadhaarFileDataUrl('');
+                      setProfAadhaarFileName('');
+                    }}
+                    onPreview={(doc) => setPreviewDoc(doc)}
+                  />
+                </div>
+
+                {/* PAN Card */}
+                <div className="space-y-3.5 rounded-2xl border border-violet-200/80 bg-violet-50/35 p-4 sm:p-5">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-600 text-white">
+                      <CreditCard className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h5 className="font-display text-sm font-bold text-slate-950">
+                        PAN Card Details
+                      </h5>
+                      <p className="text-[11px] text-slate-600">
+                        Enter 10-character PAN number and attach PAN card copy.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="staff-pan-no"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      PAN Card Number (10 Characters)
+                    </label>
+                    <input
+                      id="staff-pan-no"
+                      type="text"
+                      maxLength={10}
+                      value={profPanNumber}
+                      onChange={(e) =>
+                        setProfPanNumber(
+                          e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+                        )
+                      }
+                      placeholder="ABCDE1234F"
+                      className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm uppercase text-slate-900 focus:border-violet-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <StaffDocumentUploadCard
+                    label="PAN Card File Attachment"
+                    helperText="Attach PAN card photo (JPG/PNG/WebP) or PDF"
+                    dataUrl={profPanFileDataUrl}
+                    fileName={profPanFileName}
+                    busy={processingDocType === 'pan'}
+                    accent="violet"
+                    onFileSelected={(file) => void handleDocumentFileSelect('pan', file)}
+                    onRemove={() => {
+                      setProfPanFileDataUrl('');
+                      setProfPanFileName('');
+                    }}
+                    onPreview={(doc) => setPreviewDoc(doc)}
+                  />
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4">
                 <button
                   type="button"
@@ -944,11 +1379,13 @@ export function StaffAttendancePayslipSection() {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingProfile}
+                  disabled={savingProfile || processingDocType !== null}
                   className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
                   <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{savingProfile ? 'Saving Profile...' : 'Save Employee Profile'}</span>
+                  <span>
+                    {savingProfile ? 'Saving Profile & Documents...' : 'Save Employee Profile & KYC'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1419,6 +1856,11 @@ export function StaffAttendancePayslipSection() {
       <PayslipPrintModal
         payslip={previewPayslip}
         onClose={() => setPreviewPayslip(null)}
+      />
+
+      <StaffDocumentPreviewModal
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
       />
     </section>
   );

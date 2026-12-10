@@ -202,19 +202,19 @@ export function SettlementSection() {
       setLoadingData(false);
     };
 
-    if (!seededOnceRef.current) {
-      seededOnceRef.current = true;
-      void ensureDefaultSettlementAccounts().catch((err) => {
-        if (active) {
-          setFeedback({ type: 'error', text: formatSettlementError(err) });
-        }
-      });
-    }
-
     const unsubBanks = subscribeToSettlementBankAccounts((list) => {
       if (!active) return;
       setBankAccounts(list);
       setLoadingData(false);
+      if (!seededOnceRef.current) {
+        seededOnceRef.current = true;
+        void ensureDefaultSettlementAccounts().catch((err) => {
+          if (active) {
+            seededOnceRef.current = false;
+            setFeedback({ type: 'error', text: formatSettlementError(err) });
+          }
+        });
+      }
     }, onSubError);
     const unsubWallets = subscribeToSettlementWallets((list) => {
       if (!active) return;

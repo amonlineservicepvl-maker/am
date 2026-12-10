@@ -173,7 +173,9 @@ service cloud.firestore {
           'paymentTransactionId', 'paymentUtr', 'paymentDate', 'paymentGatewayOrderId',
           'paymentGatewayProvider', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
           'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
-          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'createdAtTs', 'updatedAtTs',
+          'totalAmount', 'pointsEarned', 'pointsRedeemed',
+          'pdfFileName', 'pdfPaperSize', 'pdfGeneratedAt',
+          'createdAtTs', 'updatedAtTs',
           'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
           'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
         ])
@@ -208,6 +210,9 @@ service cloud.firestore {
         && (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0))
         && data.pointsEarned is int && data.pointsEarned >= 0
         && data.pointsRedeemed is int && data.pointsRedeemed >= 0
+        && (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 160))
+        && (!('pdfPaperSize' in data) || (data.pdfPaperSize is string && data.pdfPaperSize.size() <= 24))
+        && (!('pdfGeneratedAt' in data) || (data.pdfGeneratedAt is string && data.pdfGeneratedAt.size() <= 64))
         && data.createdAtTs is timestamp
         && data.updatedAtTs == request.time
         && hasValidArchiveFields(data);
@@ -398,6 +403,11 @@ service cloud.firestore {
           'docId', 'username', 'fullName', 'phone', 'designation', 'email',
           'dateOfBirth', 'joiningDate', 'bloodGroup', 'address',
           'emergencyContact', 'qualification', 'bio', 'photoDataUrl',
+          'bankAccountHolderName', 'bankName', 'bankAccountNumber', 'bankIfscCode',
+          'bankBranchName', 'bankProofFileDataUrl', 'bankProofFileName',
+          'aadhaarNumber', 'aadhaarFileDataUrl', 'aadhaarFileName',
+          'panNumber', 'panFileDataUrl', 'panFileName',
+          'staffStatus', 'baseSalary', 'loginConfigured', 'lastPasswordChangedAt',
           'profileUpdatedAt', 'createdAtTs', 'updatedAtTs',
           'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
           'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
@@ -417,6 +427,23 @@ service cloud.firestore {
         && data.qualification is string && data.qualification.size() <= 120
         && data.bio is string && data.bio.size() <= 300
         && data.photoDataUrl is string && data.photoDataUrl.size() <= 300000
+        && (!('bankAccountHolderName' in data) || (data.bankAccountHolderName is string && data.bankAccountHolderName.size() <= 100))
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100))
+        && (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 30))
+        && (!('bankIfscCode' in data) || (data.bankIfscCode is string && data.bankIfscCode.size() <= 15))
+        && (!('bankBranchName' in data) || (data.bankBranchName is string && data.bankBranchName.size() <= 100))
+        && (!('bankProofFileDataUrl' in data) || (data.bankProofFileDataUrl is string && data.bankProofFileDataUrl.size() <= 220000))
+        && (!('bankProofFileName' in data) || (data.bankProofFileName is string && data.bankProofFileName.size() <= 120))
+        && (!('aadhaarNumber' in data) || (data.aadhaarNumber is string && data.aadhaarNumber.size() <= 20))
+        && (!('aadhaarFileDataUrl' in data) || (data.aadhaarFileDataUrl is string && data.aadhaarFileDataUrl.size() <= 220000))
+        && (!('aadhaarFileName' in data) || (data.aadhaarFileName is string && data.aadhaarFileName.size() <= 120))
+        && (!('panNumber' in data) || (data.panNumber is string && data.panNumber.size() <= 15))
+        && (!('panFileDataUrl' in data) || (data.panFileDataUrl is string && data.panFileDataUrl.size() <= 220000))
+        && (!('panFileName' in data) || (data.panFileName is string && data.panFileName.size() <= 120))
+        && (!('staffStatus' in data) || (data.staffStatus is string && data.staffStatus in ['active', 'inactive']))
+        && (!('baseSalary' in data) || (data.baseSalary is number && data.baseSalary >= 0 && data.baseSalary <= 10000000))
+        && (!('loginConfigured' in data) || data.loginConfigured is bool)
+        && (!('lastPasswordChangedAt' in data) || (data.lastPasswordChangedAt is string && data.lastPasswordChangedAt.size() <= 64))
         && data.profileUpdatedAt is string && data.profileUpdatedAt.size() <= 64
         && data.createdAtTs is timestamp
         && data.updatedAtTs == request.time
@@ -712,6 +739,50 @@ service cloud.firestore {
         && data.createdAtTs == request.time;
     }
 
+    function isValidAdminSettings(data, docId) {
+      return data.keys().hasAll([
+          'id', 'adminUsername', 'adminFullName', 'adminTitle', 'adminEmail', 'adminPhone',
+          'businessName', 'businessShortName', 'businessLocation', 'primaryPhone', 'secondaryPhone',
+          'businessEmail', 'upiId', 'gstNumber', 'defaultGstRate', 'defaultPaperSize',
+          'defaultPaymentMode', 'autoSmsAfterBill', 'dailyBackupReminderEnabled',
+          'invoiceFooterNote', 'serviceDefaultCategory', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'adminUsername', 'adminFullName', 'adminTitle', 'adminEmail', 'adminPhone',
+          'businessName', 'businessShortName', 'businessLocation', 'primaryPhone', 'secondaryPhone',
+          'businessEmail', 'upiId', 'gstNumber', 'defaultGstRate', 'defaultPaperSize',
+          'defaultPaymentMode', 'autoSmsAfterBill', 'dailyBackupReminderEnabled',
+          'invoiceFooterNote', 'serviceDefaultCategory', 'updatedAt', 'createdAtTs', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'createdBy', 'updatedBy'
+        ])
+        && data.id is string && data.id == docId && data.id.size() >= 1 && data.id.size() <= 64
+        && data.adminUsername is string && data.adminUsername.size() >= 2 && data.adminUsername.size() <= 60
+        && data.adminFullName is string && data.adminFullName.size() >= 1 && data.adminFullName.size() <= 100
+        && data.adminTitle is string && data.adminTitle.size() <= 80
+        && data.adminEmail is string && data.adminEmail.size() <= 160
+        && data.adminPhone is string && data.adminPhone.size() <= 20
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 140
+        && data.businessShortName is string && data.businessShortName.size() <= 80
+        && data.businessLocation is string && data.businessLocation.size() <= 200
+        && data.primaryPhone is string && data.primaryPhone.size() <= 20
+        && data.secondaryPhone is string && data.secondaryPhone.size() <= 20
+        && data.businessEmail is string && data.businessEmail.size() <= 160
+        && data.upiId is string && data.upiId.size() <= 120
+        && data.gstNumber is string && data.gstNumber.size() <= 32
+        && data.defaultGstRate is number && data.defaultGstRate >= 0 && data.defaultGstRate <= 100
+        && data.defaultPaperSize is string && data.defaultPaperSize in ['A4', 'A5', 'A6', 'Thermal-80mm', 'Thermal-58mm']
+        && data.defaultPaymentMode is string && data.defaultPaymentMode.size() <= 80
+        && data.autoSmsAfterBill is bool
+        && data.dailyBackupReminderEnabled is bool
+        && data.invoiceFooterNote is string && data.invoiceFooterNote.size() <= 240
+        && data.serviceDefaultCategory is string && data.serviceDefaultCategory.size() <= 100
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time
+        && hasValidArchiveFields(data);
+    }
+
     // Connection health check endpoint (read-only single doc check)
     match /test/connection {
       allow get: if true;
@@ -838,7 +909,9 @@ service cloud.firestore {
           'paymentTransactionId', 'paymentUtr', 'paymentDate', 'paymentGatewayOrderId',
           'paymentGatewayProvider', 'subtotal', 'discountAmount', 'gstRate', 'gstAmount',
           'redeemCreditsInput', 'notes', 'items', 'itemCount', 'netPayable',
-          'totalAmount', 'pointsEarned', 'pointsRedeemed', 'updatedAtTs',
+          'totalAmount', 'pointsEarned', 'pointsRedeemed',
+          'pdfFileName', 'pdfPaperSize', 'pdfGeneratedAt',
+          'updatedAtTs',
           'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
           'restoredAt', 'restoredBy', 'updatedBy'
         ]);
@@ -980,7 +1053,13 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'fullName', 'phone', 'designation', 'email', 'dateOfBirth',
           'joiningDate', 'bloodGroup', 'address', 'emergencyContact',
-          'qualification', 'bio', 'photoDataUrl', 'profileUpdatedAt', 'updatedAtTs',
+          'qualification', 'bio', 'photoDataUrl',
+          'bankAccountHolderName', 'bankName', 'bankAccountNumber', 'bankIfscCode',
+          'bankBranchName', 'bankProofFileDataUrl', 'bankProofFileName',
+          'aadhaarNumber', 'aadhaarFileDataUrl', 'aadhaarFileName',
+          'panNumber', 'panFileDataUrl', 'panFileName',
+          'staffStatus', 'baseSalary', 'loginConfigured', 'lastPasswordChangedAt',
+          'profileUpdatedAt', 'updatedAtTs',
           'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
           'restoredAt', 'restoredBy', 'updatedBy'
         ]);
@@ -1202,6 +1281,31 @@ service cloud.firestore {
         && isShopOwner()
         && isValidBillPayment(incoming(), paymentId);
       allow update, delete: if false;
+    }
+
+    // Shop-Only Permanent Admin Profile, Business Information & Preferences (no passwords stored; non-deletable)
+    match /admin_settings/{settingId} {
+      allow get: if isValidId(settingId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(settingId)
+        && isShopOwner()
+        && isValidAdminSettings(incoming(), settingId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(settingId)
+        && isShopOwner()
+        && isValidAdminSettings(incoming(), settingId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'adminUsername', 'adminFullName', 'adminTitle', 'adminEmail', 'adminPhone',
+          'businessName', 'businessShortName', 'businessLocation', 'primaryPhone', 'secondaryPhone',
+          'businessEmail', 'upiId', 'gstNumber', 'defaultGstRate', 'defaultPaperSize',
+          'defaultPaymentMode', 'autoSmsAfterBill', 'dailyBackupReminderEnabled',
+          'invoiceFooterNote', 'serviceDefaultCategory', 'updatedAt', 'updatedAtTs',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason',
+          'restoredAt', 'restoredBy', 'updatedBy'
+        ]);
+      allow delete: if false;
     }
   }
 }

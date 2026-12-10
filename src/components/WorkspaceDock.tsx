@@ -8,6 +8,7 @@ import {
   KeyRound,
   Landmark,
   ReceiptText,
+  Settings2,
   ShieldCheck,
   Users,
   type LucideIcon,
@@ -25,6 +26,7 @@ export type WorkspaceTabId =
   | 'staff-payroll'
   | 'stocks'
   | 'nalavariyam-register'
+  | 'admin-settings'
   | 'data-protection';
 
 interface WorkspaceDockProps {
@@ -115,6 +117,13 @@ export function WorkspaceDock({
           shortLabel: 'Nalavariyam',
           icon: ClipboardCheck,
           accentGradient: 'from-cyan-600 to-blue-600',
+        },
+        {
+          id: 'admin-settings',
+          label: 'Settings',
+          shortLabel: 'Settings',
+          icon: Settings2,
+          accentGradient: 'from-slate-700 via-indigo-700 to-violet-600',
         },
         {
           id: 'data-protection',

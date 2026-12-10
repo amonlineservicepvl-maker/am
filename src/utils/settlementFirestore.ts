@@ -234,6 +234,16 @@ export function formatSettlementError(error: unknown): string {
   return raw || 'Could not save settlement record to Firestore. Please try again.';
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error ?? '').toLowerCase();
+  return (
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('failed to get document because the client is offline')
+  );
+}
+
 /**
  * Idempotently initializes the 3 default Bank Accounts and 6 default Wallets
  * strictly once using a sentinel document so existing data is never overwritten
@@ -241,75 +251,85 @@ export function formatSettlementError(error: unknown): string {
  */
 export async function ensureDefaultSettlementAccounts(): Promise<boolean> {
   const metaRef = doc(db, SETTLEMENT_META_COLLECTION, 'defaults');
-  try {
-    const metaSnap = await getDoc(metaRef);
-    if (metaSnap.exists() && metaSnap.data()?.defaultsInitialized === true) {
-      return false;
-    }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const metaSnap = await getDoc(metaRef);
+      if (metaSnap.exists() && metaSnap.data()?.defaultsInitialized === true) {
+        return false;
+      }
 
-    const nowDisplay = formatDisplayTimestamp();
-    const batch = writeBatch(db);
-    let wroteAny = false;
+      const nowDisplay = formatDisplayTimestamp();
+      const batch = writeBatch(db);
+      let wroteAny = false;
 
-    for (const bank of DEFAULT_BANK_ACCOUNTS) {
-      const bankRef = doc(db, SETTLEMENT_BANKS_COLLECTION, bank.id);
-      const snap = await getDoc(bankRef);
-      if (!snap.exists()) {
-        batch.set(bankRef, {
-          id: bank.id,
-          name: bank.name,
-          openingBalance: 0,
-          currentBalance: 0,
-          isDefault: true,
-          createdAt: nowDisplay,
-          updatedAt: nowDisplay,
+      for (const bank of DEFAULT_BANK_ACCOUNTS) {
+        const bankRef = doc(db, SETTLEMENT_BANKS_COLLECTION, bank.id);
+        const snap = await getDoc(bankRef);
+        if (!snap.exists()) {
+          batch.set(bankRef, {
+            id: bank.id,
+            name: bank.name,
+            openingBalance: 0,
+            currentBalance: 0,
+            isDefault: true,
+            createdAt: nowDisplay,
+            updatedAt: nowDisplay,
+            createdAtTs: serverTimestamp(),
+            updatedAtTs: serverTimestamp(),
+          });
+          wroteAny = true;
+        }
+      }
+
+      for (const wallet of DEFAULT_WALLETS) {
+        const walletRef = doc(db, SETTLEMENT_WALLETS_COLLECTION, wallet.id);
+        const snap = await getDoc(walletRef);
+        if (!snap.exists()) {
+          batch.set(walletRef, {
+            id: wallet.id,
+            name: wallet.name,
+            openingBalance: 0,
+            currentBalance: 0,
+            isDefault: true,
+            createdAt: nowDisplay,
+            updatedAt: nowDisplay,
+            createdAtTs: serverTimestamp(),
+            updatedAtTs: serverTimestamp(),
+          });
+          wroteAny = true;
+        }
+      }
+
+      if (metaSnap.exists()) {
+        batch.update(metaRef, {
+          defaultsInitialized: true,
+          initializedAt: nowDisplay,
+          updatedAtTs: serverTimestamp(),
+        });
+      } else {
+        batch.set(metaRef, {
+          id: 'defaults',
+          defaultsInitialized: true,
+          initializedAt: nowDisplay,
           createdAtTs: serverTimestamp(),
           updatedAtTs: serverTimestamp(),
         });
-        wroteAny = true;
       }
-    }
 
-    for (const wallet of DEFAULT_WALLETS) {
-      const walletRef = doc(db, SETTLEMENT_WALLETS_COLLECTION, wallet.id);
-      const snap = await getDoc(walletRef);
-      if (!snap.exists()) {
-        batch.set(walletRef, {
-          id: wallet.id,
-          name: wallet.name,
-          openingBalance: 0,
-          currentBalance: 0,
-          isDefault: true,
-          createdAt: nowDisplay,
-          updatedAt: nowDisplay,
-          createdAtTs: serverTimestamp(),
-          updatedAtTs: serverTimestamp(),
-        });
-        wroteAny = true;
+      await batch.commit();
+      return wroteAny;
+    } catch (error) {
+      if (isTransientOfflineError(error)) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1800));
+          continue;
+        }
+        return false;
       }
+      handleFirestoreError(error, OperationType.WRITE, `${SETTLEMENT_META_COLLECTION}/defaults`);
     }
-
-    if (metaSnap.exists()) {
-      batch.update(metaRef, {
-        defaultsInitialized: true,
-        initializedAt: nowDisplay,
-        updatedAtTs: serverTimestamp(),
-      });
-    } else {
-      batch.set(metaRef, {
-        id: 'defaults',
-        defaultsInitialized: true,
-        initializedAt: nowDisplay,
-        createdAtTs: serverTimestamp(),
-        updatedAtTs: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
-    return wroteAny;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${SETTLEMENT_META_COLLECTION}/defaults`);
   }
+  return false;
 }
 
 export function subscribeToSettlementBankAccounts(

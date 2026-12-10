@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CalendarClock,
   Check,
+  CheckCircle2,
   FileSpreadsheet,
   MessageCircle,
   Pencil,
@@ -105,7 +106,9 @@ export function NalavariyamTrackerSection() {
         const missingInCloud = localAndServer.filter((r) => !cloudSet.has(r.id));
         if (missingInCloud.length > 0) {
           await Promise.allSettled(
-            missingInCloud.map((rec) => createNalavariyamRecordInFirestore(rec))
+            missingInCloud.map((rec) =>
+              createNalavariyamRecordInFirestore(rec, { skipIfExists: true })
+            )
           );
         }
         if (shopBearerToken && latestCloud.length > 0) {
@@ -118,9 +121,8 @@ export function NalavariyamTrackerSection() {
       const unsubscribe = subscribeToNalavariyamRecords((nextRecords) => {
         latestCloud = nextRecords;
         cloudLoaded = true;
-        const merged = mergeByIdPreserveAll(nextRecords, loadPermanentVault().nalavariyam);
-        setRecords(merged);
-        saveVaultSectionPatch({ nalavariyam: merged });
+        setRecords(nextRecords);
+        saveVaultSectionPatch({ nalavariyam: nextRecords });
         void tryReconcile();
       });
       return () => unsubscribe();
@@ -177,6 +179,7 @@ export function NalavariyamTrackerSection() {
   const [status, setStatus] = useState<NalavariyamStatus>('Pending');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // Inline row edit state
@@ -188,6 +191,14 @@ export function NalavariyamTrackerSection() {
 
   const handleAddRecord = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before saving Nalavariyam records.'
+      );
+      return;
+    }
     const cleanName = customerName.trim();
     const cleanPhone = normalizeMobileDigits(mobileNo);
 
@@ -218,17 +229,16 @@ export function NalavariyamTrackerSection() {
     setSaving(true);
     try {
       const withTs: NalavariyamRecord = { ...newRecord, createdAtMillis: Date.now() };
+      // Confirm permanent Firebase Firestore save BEFORE updating state or showing success
+      await createNalavariyamRecordInFirestore(withTs);
+      if (shopBearerToken) {
+        await saveNalavariyamOnServer(shopBearerToken, withTs).catch(() => {});
+      }
       const nextList = mergeByIdPreserveAll([withTs], records);
       saveVaultSectionPatch({ nalavariyam: nextList });
       setRecords(nextList);
-
-      if (isFirebaseShopOwner) {
-        await createNalavariyamRecordInFirestore(withTs);
-      }
-      if (shopBearerToken) {
-        await saveNalavariyamOnServer(shopBearerToken, withTs);
-      }
       setFormError(null);
+      setFormSuccess(`Saved Nalavariyam entry for "${cleanName}" permanently to Firebase Cloud.`);
       setCustomerName('');
       setMobileNo('');
       setApplicationNo('');
@@ -237,8 +247,12 @@ export function NalavariyamTrackerSection() {
       setAppliedDate(getTodayIsoDate());
       setRenewalDate(addYearsToIsoDate(getTodayIsoDate(), 5));
       setStatus('Pending');
-    } catch {
-      setFormError('Could not save Nalavariyam customer record. Please try again.');
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save Nalavariyam customer record to Firebase Cloud.'
+      );
     } finally {
       setSaving(false);
     }
@@ -263,6 +277,14 @@ export function NalavariyamTrackerSection() {
 
   const saveRowEdit = async () => {
     if (!editDraft) return;
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before updating Nalavariyam records.'
+      );
+      return;
+    }
     const cleanPhone = normalizeMobileDigits(editDraft.mobileNo);
     if (editDraft.customerName.trim().length < 2) {
       setFormError('Customer name must be at least 2 characters.');
@@ -283,37 +305,45 @@ export function NalavariyamTrackerSection() {
     };
 
     try {
+      await updateNalavariyamRecordInFirestore(updatedRecord);
+      if (shopBearerToken) {
+        await saveNalavariyamOnServer(shopBearerToken, updatedRecord).catch(() => {});
+      }
       const nextList = records.map((row) =>
         row.id === updatedRecord.id ? updatedRecord : row
       );
       saveVaultSectionPatch({ nalavariyam: nextList });
       setRecords(nextList);
-
-      if (isFirebaseShopOwner) {
-        await updateNalavariyamRecordInFirestore(updatedRecord);
-      }
-      if (shopBearerToken) {
-        await saveNalavariyamOnServer(shopBearerToken, updatedRecord);
-      }
       setFormError(null);
+      setFormSuccess(`Updated "${updatedRecord.customerName}" in Firebase Cloud.`);
       setEditingId(null);
       setEditDraft(null);
-    } catch {
-      setFormError('Could not update customer Nalavariyam record.');
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update customer Nalavariyam record in Firebase Cloud.'
+      );
     }
   };
 
   const handleDeleteRow = async (id: string) => {
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before archiving Nalavariyam records.'
+      );
+      return;
+    }
     if (confirmDeleteId !== id) {
       setConfirmDeleteId(id);
       return;
     }
     try {
-      if (isFirebaseShopOwner) {
-        await deleteNalavariyamRecordInFirestore(id);
-      }
+      await deleteNalavariyamRecordInFirestore(id);
       if (shopBearerToken) {
-        await deleteNalavariyamOnServer(shopBearerToken, id);
+        await deleteNalavariyamOnServer(shopBearerToken, id).catch(() => {});
       }
       const nextList = records.filter((row) => row.id !== id);
       saveVaultSectionPatch({ nalavariyam: nextList });
@@ -323,8 +353,15 @@ export function NalavariyamTrackerSection() {
         setEditingId(null);
         setEditDraft(null);
       }
-    } catch {
-      setFormError('Could not delete record.');
+      setFormSuccess(
+        'Nalavariyam record archived safely in Firebase Cloud (restorable anytime from Backup & Vault).'
+      );
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not archive record in Firebase Cloud.'
+      );
     }
   };
 
@@ -332,27 +369,37 @@ export function NalavariyamTrackerSection() {
     rec: NalavariyamRecord,
     nextStatus: 'Pending' | 'Success'
   ) => {
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before updating status.'
+      );
+      return;
+    }
     const updatedRecord: NalavariyamRecord = {
       ...rec,
       status: nextStatus,
       updatedAt: formatTimestamp(),
     };
     try {
+      await updateNalavariyamRecordInFirestore(updatedRecord);
+      if (shopBearerToken) {
+        await saveNalavariyamOnServer(shopBearerToken, updatedRecord).catch(() => {});
+      }
       const nextList = records.map((row) =>
         row.id === updatedRecord.id ? updatedRecord : row
       );
       saveVaultSectionPatch({ nalavariyam: nextList });
       setRecords(nextList);
-
-      if (isFirebaseShopOwner) {
-        await updateNalavariyamRecordInFirestore(updatedRecord);
-      }
-      if (shopBearerToken) {
-        await saveNalavariyamOnServer(shopBearerToken, updatedRecord);
-      }
       setFormError(null);
-    } catch {
-      setFormError('Could not update status.');
+      setFormSuccess(
+        `Updated "${rec.customerName}" status to ${nextStatus} in Firebase Cloud.`
+      );
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Could not update status in Firebase Cloud.'
+      );
     }
   };
 
@@ -570,6 +617,16 @@ export function NalavariyamTrackerSection() {
                   >
                     <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{formError}</span>
+                  </div>
+                )}
+
+                {formSuccess && (
+                  <div
+                    role="status"
+                    className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                    <span>{formSuccess}</span>
                   </div>
                 )}
 

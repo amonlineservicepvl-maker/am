@@ -300,6 +300,18 @@
         "pointsRedeemed": {
           "type": "integer"
         },
+        "pdfFileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "pdfPaperSize": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "pdfGeneratedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
         "createdAtTs": {
           "type": "string",
           "format": "date-time"
@@ -858,6 +870,72 @@
         "photoDataUrl": {
           "type": "string",
           "maxLength": 300000
+        },
+        "bankAccountHolderName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "bankName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "bankAccountNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "bankIfscCode": {
+          "type": "string",
+          "maxLength": 15
+        },
+        "bankBranchName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "bankProofFileDataUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "bankProofFileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "aadhaarNumber": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "aadhaarFileDataUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "aadhaarFileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "panNumber": {
+          "type": "string",
+          "maxLength": 15
+        },
+        "panFileDataUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "panFileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "staffStatus": {
+          "type": "string",
+          "enum": ["active", "inactive"]
+        },
+        "baseSalary": {
+          "type": "number"
+        },
+        "loginConfigured": {
+          "type": "boolean"
+        },
+        "lastPasswordChangedAt": {
+          "type": "string",
+          "maxLength": 64
         },
         "profileUpdatedAt": {
           "type": "string",
@@ -1628,6 +1706,63 @@
         "transactionId", "utr", "paymentDate", "verificationSource",
         "verifiedBy", "customerName", "customerPhone", "createdAtMillis", "createdAtTs"
       ]
+    },
+    "AdminSettingsRecord": {
+      "title": "AdminSettingsRecord",
+      "description": "Permanent Admin Profile, Admin Username display reference (never storing passwords), Business Information, and Admin Portal preferences stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminUsername": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "adminFullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "adminTitle": { "type": "string", "maxLength": 80 },
+        "adminEmail": { "type": "string", "maxLength": 160 },
+        "adminPhone": { "type": "string", "maxLength": 20 },
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "businessShortName": { "type": "string", "maxLength": 80 },
+        "businessLocation": { "type": "string", "maxLength": 200 },
+        "primaryPhone": { "type": "string", "maxLength": 20 },
+        "secondaryPhone": { "type": "string", "maxLength": 20 },
+        "businessEmail": { "type": "string", "maxLength": 160 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "gstNumber": { "type": "string", "maxLength": 32 },
+        "defaultGstRate": { "type": "number" },
+        "defaultPaperSize": { "type": "string", "enum": ["A4", "A5", "A6", "Thermal-80mm", "Thermal-58mm"] },
+        "defaultPaymentMode": { "type": "string", "maxLength": 80 },
+        "autoSmsAfterBill": { "type": "boolean" },
+        "dailyBackupReminderEnabled": { "type": "boolean" },
+        "invoiceFooterNote": { "type": "string", "maxLength": 240 },
+        "serviceDefaultCategory": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAtTs": { "type": "string", "format": "date-time" },
+        "updatedAtTs": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "adminUsername",
+        "adminFullName",
+        "adminTitle",
+        "adminEmail",
+        "adminPhone",
+        "businessName",
+        "businessShortName",
+        "businessLocation",
+        "primaryPhone",
+        "secondaryPhone",
+        "businessEmail",
+        "upiId",
+        "gstNumber",
+        "defaultGstRate",
+        "defaultPaperSize",
+        "defaultPaymentMode",
+        "autoSmsAfterBill",
+        "dailyBackupReminderEnabled",
+        "invoiceFooterNote",
+        "serviceDefaultCategory",
+        "updatedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
     }
   },
   "firestore": {
@@ -1649,7 +1784,7 @@
     },
     "/bills/{billId}": {
       "schema": { "$ref": "#/entities/SavedBillRecord" },
-      "description": "Permanent non-deletable shop billing invoices and estimate bills manageable by shop owner and readable by the linked customerUid."
+      "description": "Permanent non-deletable shop billing invoices, estimate bills, and PDF references manageable by shop owner and readable by the linked customerUid."
     },
     "/shop_inventory/{itemId}": {
       "schema": { "$ref": "#/entities/ShopInventoryItem" },
@@ -1673,7 +1808,7 @@
     },
     "/shop_staff_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/StaffEmployeeProfileRecord" },
-      "description": "Shop-only staff employee profile and photo metadata synced permanently with soft-archive protection."
+      "description": "Shop-only staff employee directory, login status metadata (never storing passwords), KYC files, and photos synced permanently with soft-archive protection."
     },
     "/settlement_bank_accounts/{accountId}": {
       "schema": { "$ref": "#/entities/SettlementBankAccount" },
@@ -1722,6 +1857,10 @@
     "/bill_payments/{paymentId}": {
       "schema": { "$ref": "#/entities/BillPaymentRecord" },
       "description": "Immutable append-only verified bill payment transaction ledger storing transaction ID, UTR/reference, date, and amount."
+    },
+    "/admin_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AdminSettingsRecord" },
+      "description": "Shop-only permanent Admin Profile, Admin Username reference, Business Information, and Admin Portal preferences (never storing plain-text passwords; non-deletable)."
     }
   }
 }

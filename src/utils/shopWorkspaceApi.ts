@@ -237,8 +237,24 @@ export interface StaffEmployeeProfile {
   qualification: string;
   bio: string;
   photoDataUrl: string;
+  bankAccountHolderName?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankBranchName?: string;
+  bankProofFileDataUrl?: string;
+  bankProofFileName?: string;
+  aadhaarNumber?: string;
+  aadhaarFileDataUrl?: string;
+  aadhaarFileName?: string;
+  panNumber?: string;
+  panFileDataUrl?: string;
+  panFileName?: string;
   profileUpdatedAt: string;
   baseSalary?: number;
+  staffStatus?: 'active' | 'inactive';
+  loginConfigured?: boolean;
+  lastPasswordChangedAt?: string;
 }
 
 export interface StaffAccountSummary {
@@ -247,6 +263,9 @@ export interface StaffAccountSummary {
   phone?: string;
   designation?: string;
   baseSalary?: number;
+  staffStatus?: 'active' | 'inactive';
+  loginConfigured?: boolean;
+  lastPasswordChangedAt?: string;
   email?: string;
   dateOfBirth?: string;
   joiningDate?: string;
@@ -256,6 +275,19 @@ export interface StaffAccountSummary {
   qualification?: string;
   bio?: string;
   photoDataUrl?: string;
+  bankAccountHolderName?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankBranchName?: string;
+  bankProofFileDataUrl?: string;
+  bankProofFileName?: string;
+  aadhaarNumber?: string;
+  aadhaarFileDataUrl?: string;
+  aadhaarFileName?: string;
+  panNumber?: string;
+  panFileDataUrl?: string;
+  panFileName?: string;
   profileUpdatedAt?: string;
   createdAt: string;
 }
@@ -412,22 +444,37 @@ export async function fetchStaffPortalData(token: string): Promise<{
   };
 }
 
+export interface StaffProfileUpdateInput {
+  fullName: string;
+  phone: string;
+  designation: string;
+  email: string;
+  dateOfBirth: string;
+  joiningDate: string;
+  bloodGroup: string;
+  address: string;
+  emergencyContact: string;
+  qualification: string;
+  bio: string;
+  photoDataUrl: string;
+  bankAccountHolderName?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
+  bankBranchName?: string;
+  bankProofFileDataUrl?: string;
+  bankProofFileName?: string;
+  aadhaarNumber?: string;
+  aadhaarFileDataUrl?: string;
+  aadhaarFileName?: string;
+  panNumber?: string;
+  panFileDataUrl?: string;
+  panFileName?: string;
+}
+
 export async function saveStaffEmployeeProfile(
   token: string,
-  input: {
-    fullName: string;
-    phone: string;
-    designation: string;
-    email: string;
-    dateOfBirth: string;
-    joiningDate: string;
-    bloodGroup: string;
-    address: string;
-    emergencyContact: string;
-    qualification: string;
-    bio: string;
-    photoDataUrl: string;
-  }
+  input: StaffProfileUpdateInput
 ): Promise<StaffEmployeeProfile> {
   const res = await fetch(apiUrl('/api/staff/profile'), {
     method: 'PUT',
@@ -440,6 +487,29 @@ export async function saveStaffEmployeeProfile(
   };
   if (!res.ok || !data.profile) {
     throw new Error(data.error || 'Unable to save employee profile.');
+  }
+  return data.profile;
+}
+
+export async function saveAdminStaffEmployeeProfile(
+  token: string,
+  username: string,
+  input: StaffProfileUpdateInput
+): Promise<StaffEmployeeProfile> {
+  const res = await fetch(
+    apiUrl(`/api/admin/staff-profile/${encodeURIComponent(username)}`),
+    {
+      method: 'PUT',
+      headers: authHeaders(token),
+      body: JSON.stringify(input),
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    profile?: StaffEmployeeProfile;
+    error?: string;
+  };
+  if (!res.ok || !data.profile) {
+    throw new Error(data.error || 'Unable to update staff employee profile.');
   }
   return data.profile;
 }

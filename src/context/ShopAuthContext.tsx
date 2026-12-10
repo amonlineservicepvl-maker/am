@@ -3,11 +3,13 @@ import {
   onAuthStateChanged,
   RecaptchaVerifier,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updatePassword,
   type ConfirmationResult,
   type User,
 } from 'firebase/auth';
@@ -509,6 +511,7 @@ interface ShopAuthContextValue {
     newPassword: string;
     confirmPassword: string;
   }) => Promise<{ ok: boolean; username?: string }>;
+  sendAdminFirebasePasswordResetEmail: () => Promise<{ ok: boolean; message: string }>;
   signOutAccount: () => Promise<void>;
 }
 
@@ -1286,7 +1289,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       if (shopBearerToken) {
         headers.Authorization = `Bearer ${shopBearerToken}`;
       }
-      const res = await fetch(apiUrl('/api/shop-auth/change-password'), {
+      const res = await fetch(apiUrl('/api/admin/change-password'), {
         method: 'POST',
         headers,
         body: JSON.stringify(input),
@@ -1309,11 +1312,55 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setShopBearerToken(data.token);
         setShopAdminUsername(data.username);
       }
+      // Best-effort sync to Firebase Auth if signed in as Shop Owner via Email/Password
+      if (
+        auth.currentUser &&
+        isShopOwnerUser(auth.currentUser) &&
+        auth.currentUser.providerData.some((p) => p.providerId === 'password')
+      ) {
+        void updatePassword(auth.currentUser, input.newPassword).catch(() => {
+          // Non-fatal: server-side Admin password has already been securely updated
+        });
+      }
       await refreshShopAuthStatus();
       return { ok: true, username: data.username };
     } catch {
       setAuthError('Unable to reach the server to change admin password.');
       return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const sendAdminFirebasePasswordResetEmail = async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, SHOP_OWNER_EMAIL);
+      return {
+        ok: true,
+        message: `Firebase password reset email sent to ${SHOP_OWNER_EMAIL}. Check your inbox (and spam folder).`,
+      };
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: string }).code).toLowerCase()
+          : '';
+      if (code.includes('user-not-found') || code.includes('operation-not-allowed')) {
+        return {
+          ok: false,
+          message:
+            'Firebase Email/Password sign-in is not configured for this account. Use "Verify Owner Identity via Firebase" above to recover your Admin password.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          'Could not send Firebase reset email right now. Use "Verify Owner Identity via Firebase" above instead.',
+      };
     } finally {
       setSigningIn(false);
     }
@@ -1757,9 +1804,9 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     password: string
   ): Promise<boolean> => {
     const cleanInput = username.trim();
-    if (cleanInput.toLowerCase() === SHOP_OWNER_EMAIL) {
-      const fbResult = await signInShopOwnerWithEmailPassword(cleanInput, password);
-      return fbResult.ok;
+    if (!cleanInput || !password) {
+      setAuthError('Please enter both Admin username and password.');
+      return false;
     }
 
     setSigningIn(true);
@@ -1787,20 +1834,40 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         token?: string;
         username?: string;
         role?: ShopRole;
+        firebaseOwnerEmail?: string;
         error?: string;
-        setupRequired?: boolean;
       };
-      if (data.setupRequired) {
-        setShopAuthSetupRequired(true);
-      }
       if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Incorrect admin username or password.');
+        setAuthError(data.error || 'Incorrect Admin username or password.');
         return false;
       }
+
+      // Secure username-to-Firebase-Auth mapping: if Firebase Email/Password is enabled
+      // for the mapped Shop Owner email with matching credentials, attach the Firebase session
+      // automatically in the background without blocking Admin login.
+      const mappedOwnerEmail = (data.firebaseOwnerEmail || SHOP_OWNER_EMAIL)
+        .trim()
+        .toLowerCase();
+      if (
+        mappedOwnerEmail === SHOP_OWNER_EMAIL &&
+        (!auth.currentUser || !isShopOwnerUser(auth.currentUser))
+      ) {
+        void signInWithEmailAndPassword(auth, mappedOwnerEmail, password)
+          .then((cred) => {
+            if (cred.user && isShopOwnerUser(cred.user)) {
+              setUser(cred.user);
+            }
+          })
+          .catch(() => {
+            // Non-fatal: server-verified Admin Portal session is active; Firebase Cloud Sync
+            // can also be linked anytime inside the Admin Portal if Email/Password isn't enabled.
+          });
+      }
+
       completePasswordShopLogin(
         data.token,
         data.username || cleanInput,
-        data.role === 'staff' ? 'staff' : 'admin'
+        'admin'
       );
       return true;
     } catch {
@@ -1970,6 +2037,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       completeCustomerPasswordReset,
       completeAdminPasswordReset,
       changeAdminPassword,
+      sendAdminFirebasePasswordResetEmail,
       signOutAccount,
     }),
     [

@@ -103,14 +103,16 @@ export function subscribeToShopInventory(
 }
 
 export async function createInventoryItemInFirestore(
-  item: Omit<ShopInventoryItem, 'createdAtMillis'>
+  item: Omit<ShopInventoryItem, 'createdAtMillis'>,
+  options?: { skipIfExists?: boolean }
 ): Promise<void> {
   const safeId = sanitizeInventoryDocId(item.id);
   const path = `${INVENTORY_COLLECTION}/${safeId}`;
+  const docRef = doc(db, INVENTORY_COLLECTION, safeId);
   const actor = getCurrentActorInfo();
   const payload = {
     id: safeId,
-    name: item.name.trim().slice(0, 120),
+    name: (item.name.trim() || 'Shop Item').slice(0, 120),
     type: item.type === 'asset' ? 'asset' : 'stock',
     quantity: Math.min(1000000, Math.max(0, Math.trunc(item.quantity))),
     unit: (item.unit.trim() || 'Units').slice(0, 40),
@@ -126,8 +128,20 @@ export async function createInventoryItemInFirestore(
     createdAtTs: serverTimestamp(),
     updatedAtTs: serverTimestamp(),
   };
+  if (options?.skipIfExists) {
+    try {
+      const existingSnap = await getDoc(docRef);
+      if (existingSnap.exists()) return;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error ?? '').toLowerCase();
+      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+        return;
+      }
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  }
   try {
-    await setDoc(doc(db, INVENTORY_COLLECTION, safeId), payload);
+    await setDoc(docRef, payload);
     void logAuditEvent({
       action: 'create',
       collectionName: INVENTORY_COLLECTION,

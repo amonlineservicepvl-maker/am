@@ -27,21 +27,43 @@ const ATTENDANCE_COLLECTION = 'staff_attendance';
 const PAYSLIPS_COLLECTION = 'staff_payslips';
 const STAFF_PROFILES_COLLECTION = 'shop_staff_profiles';
 
+export interface SnapshotSyncMeta {
+  fromCache: boolean;
+  allDocIds: Set<string>;
+}
+
+export interface UpsertFirestoreOptions {
+  skipIfExists?: boolean;
+}
+
 export function sanitizeFirestoreRecordId(raw: string, maxLen = 128): string {
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, maxLen);
   return cleaned || `rec-${Date.now()}`;
 }
 
+function isOfflineFirestoreError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error ?? '').toLowerCase();
+  return (
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network')
+  );
+}
+
 export function subscribeToStaffAttendanceFirestore(
-  onUpdate: (records: StaffAttendanceRecord[]) => void
+  onUpdate: (records: StaffAttendanceRecord[], meta: SnapshotSyncMeta) => void
 ): Unsubscribe {
   const q = query(collection(db, ATTENDANCE_COLLECTION), limit(500));
   return onSnapshot(
     q,
     (snapshot) => {
       const next: StaffAttendanceRecord[] = [];
+      const allDocIds = new Set<string>();
       for (const docSnap of snapshot.docs) {
+        allDocIds.add(docSnap.id);
         const d = docSnap.data();
+        if (typeof d.id === 'string' && d.id) allDocIds.add(d.id);
         if (d.isArchived === true) continue;
         const status: AttendanceStatus =
           d.status === 'Absent' ||
@@ -105,7 +127,10 @@ export function subscribeToStaffAttendanceFirestore(
         (a, b) =>
           b.date.localeCompare(a.date) || b.createdAtMillis - a.createdAtMillis
       );
-      onUpdate(next);
+      onUpdate(next, {
+        fromCache: snapshot.metadata.fromCache,
+        allDocIds,
+      });
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, ATTENDANCE_COLLECTION);
@@ -115,7 +140,8 @@ export function subscribeToStaffAttendanceFirestore(
 
 export async function upsertStaffAttendanceInFirestore(
   record: StaffAttendanceRecord,
-  alreadyExists: boolean
+  alreadyExists: boolean,
+  options?: UpsertFirestoreOptions
 ): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(record.id);
   const path = `${ATTENDANCE_COLLECTION}/${safeId}`;
@@ -124,6 +150,17 @@ export async function upsertStaffAttendanceInFirestore(
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(record.date)
     ? record.date
     : new Date().toISOString().slice(0, 10);
+  const safeStatus: AttendanceStatus =
+    record.status === 'Absent' ||
+    record.status === 'Half Day' ||
+    record.status === 'Leave'
+      ? record.status
+      : 'Present';
+  const rawUsername = (record.staffUsername || '').trim();
+  const safeUsername = (rawUsername.length >= 2 ? rawUsername : 'staff').slice(0, 60);
+  const safeCreatedAtMillis = Number.isFinite(record.createdAtMillis)
+    ? Math.max(0, Math.trunc(record.createdAtMillis))
+    : Date.now();
   const safeAuditHistory = Array.isArray(record.auditHistory)
     ? record.auditHistory.slice(0, 50).map((entry) => ({
         correctedAt: (entry.correctedAt || '').slice(0, 64),
@@ -139,11 +176,11 @@ export async function upsertStaffAttendanceInFirestore(
     : [];
 
   const mutableFields: Record<string, unknown> = {
-    staffName: (record.staffName.trim() || record.staffUsername || 'Staff').slice(0, 100),
+    staffName: (record.staffName.trim() || safeUsername || 'Staff').slice(0, 100),
     date: validDate.slice(0, 20),
     checkInTime: (record.checkInTime || '').slice(0, 32),
     checkOutTime: (record.checkOutTime || '').slice(0, 32),
-    status: record.status,
+    status: safeStatus,
     notes: (record.notes || '').trim().slice(0, 300),
     markedBy: record.markedBy === 'admin' ? 'admin' : 'staff',
     updatedAt: (record.updatedAt || 'Today').slice(0, 64),
@@ -165,27 +202,41 @@ export async function upsertStaffAttendanceInFirestore(
     mutableFields.auditHistory = safeAuditHistory;
   }
 
+  let existsInFirestore = alreadyExists;
   let prev: Record<string, unknown> | undefined;
   try {
-    if (alreadyExists) {
-      const prevSnap = await getDoc(docRef);
-      prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    const prevSnap = await getDoc(docRef);
+    existsInFirestore = prevSnap.exists();
+    prev = existsInFirestore ? prevSnap.data() : undefined;
+  } catch (error) {
+    if (options?.skipIfExists && isOfflineFirestoreError(error)) {
+      return;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (existsInFirestore && options?.skipIfExists) {
+    return;
+  }
+
+  try {
+    if (existsInFirestore) {
       await updateDoc(docRef, mutableFields);
     } else {
       await setDoc(docRef, {
         id: safeId,
-        staffUsername: (record.staffUsername.trim() || 'staff').slice(0, 60),
-        createdAtMillis: Math.max(0, Math.trunc(record.createdAtMillis || Date.now())),
+        staffUsername: safeUsername,
+        createdAtMillis: safeCreatedAtMillis,
         createdBy: actor.actorEmail,
         createdAtTs: serverTimestamp(),
         ...mutableFields,
       });
     }
     void logAuditEvent({
-      action: alreadyExists ? 'update' : 'create',
+      action: existsInFirestore ? 'update' : 'create',
       collectionName: ATTENDANCE_COLLECTION,
       recordId: safeId,
-      recordLabel: `${String(mutableFields.staffName)} · ${validDate} (${record.status})`,
+      recordLabel: `${String(mutableFields.staffName)} · ${validDate} (${safeStatus})`,
       previousValues: prev,
       updatedValues: mutableFields,
       reason: record.correctionReason || '',
@@ -193,7 +244,7 @@ export async function upsertStaffAttendanceInFirestore(
   } catch (error) {
     handleFirestoreError(
       error,
-      alreadyExists ? OperationType.UPDATE : OperationType.CREATE,
+      existsInFirestore ? OperationType.UPDATE : OperationType.CREATE,
       path
     );
   }
@@ -226,15 +277,18 @@ export async function deleteStaffAttendanceInFirestore(
 }
 
 export function subscribeToStaffPayslipsFirestore(
-  onUpdate: (payslips: StaffPayslipRecord[]) => void
+  onUpdate: (payslips: StaffPayslipRecord[], meta: SnapshotSyncMeta) => void
 ): Unsubscribe {
   const q = query(collection(db, PAYSLIPS_COLLECTION), limit(500));
   return onSnapshot(
     q,
     (snapshot) => {
       const next: StaffPayslipRecord[] = [];
+      const allDocIds = new Set<string>();
       for (const docSnap of snapshot.docs) {
+        allDocIds.add(docSnap.id);
         const d = docSnap.data();
+        if (typeof d.id === 'string' && d.id) allDocIds.add(d.id);
         if (d.isArchived === true) continue;
         next.push({
           id: typeof d.id === 'string' ? d.id : docSnap.id,
@@ -266,7 +320,10 @@ export function subscribeToStaffPayslipsFirestore(
         (a, b) =>
           b.month.localeCompare(a.month) || b.createdAtMillis - a.createdAtMillis
       );
-      onUpdate(next);
+      onUpdate(next, {
+        fromCache: snapshot.metadata.fromCache,
+        allDocIds,
+      });
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, PAYSLIPS_COLLECTION);
@@ -276,7 +333,8 @@ export function subscribeToStaffPayslipsFirestore(
 
 export async function upsertStaffPayslipInFirestore(
   payslip: StaffPayslipRecord,
-  alreadyExists: boolean
+  alreadyExists: boolean,
+  options?: UpsertFirestoreOptions
 ): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(payslip.id);
   const path = `${PAYSLIPS_COLLECTION}/${safeId}`;
@@ -285,8 +343,13 @@ export async function upsertStaffPayslipInFirestore(
   const validMonth = /^\d{4}-\d{2}$/.test(payslip.month)
     ? payslip.month
     : new Date().toISOString().slice(0, 7);
+  const rawUsername = (payslip.staffUsername || '').trim();
+  const safeUsername = (rawUsername.length >= 2 ? rawUsername : 'staff').slice(0, 60);
+  const safeCreatedAtMillis = Number.isFinite(payslip.createdAtMillis)
+    ? Math.max(0, Math.trunc(payslip.createdAtMillis))
+    : Date.now();
   const mutableFields = {
-    staffName: (payslip.staffName.trim() || payslip.staffUsername || 'Staff').slice(0, 100),
+    staffName: (payslip.staffName.trim() || safeUsername || 'Staff').slice(0, 100),
     designation: (payslip.designation.trim() || 'Counter Staff').slice(0, 80),
     month: validMonth,
     workedDays: Math.min(31, Math.max(0, Number(payslip.workedDays) || 0)),
@@ -307,25 +370,39 @@ export async function upsertStaffPayslipInFirestore(
     updatedAtTs: serverTimestamp(),
   };
 
+  let existsInFirestore = alreadyExists;
   let prev: Record<string, unknown> | undefined;
   try {
-    if (alreadyExists) {
-      const prevSnap = await getDoc(docRef);
-      prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    const prevSnap = await getDoc(docRef);
+    existsInFirestore = prevSnap.exists();
+    prev = existsInFirestore ? prevSnap.data() : undefined;
+  } catch (error) {
+    if (options?.skipIfExists && isOfflineFirestoreError(error)) {
+      return;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (existsInFirestore && options?.skipIfExists) {
+    return;
+  }
+
+  try {
+    if (existsInFirestore) {
       await updateDoc(docRef, mutableFields);
     } else {
       await setDoc(docRef, {
         id: safeId,
         payslipNo: (payslip.payslipNo || `PAY-${safeId}`).slice(0, 64),
-        staffUsername: (payslip.staffUsername.trim() || 'staff').slice(0, 60),
-        createdAtMillis: Math.max(0, Math.trunc(payslip.createdAtMillis || Date.now())),
+        staffUsername: safeUsername,
+        createdAtMillis: safeCreatedAtMillis,
         createdBy: actor.actorEmail,
         createdAtTs: serverTimestamp(),
         ...mutableFields,
       });
     }
     void logAuditEvent({
-      action: alreadyExists ? 'update' : 'create',
+      action: existsInFirestore ? 'update' : 'create',
       collectionName: PAYSLIPS_COLLECTION,
       recordId: safeId,
       recordLabel: `${payslip.payslipNo || safeId} · ${mutableFields.staffName} (₹${mutableFields.netSalary})`,
@@ -335,7 +412,7 @@ export async function upsertStaffPayslipInFirestore(
   } catch (error) {
     handleFirestoreError(
       error,
-      alreadyExists ? OperationType.UPDATE : OperationType.CREATE,
+      existsInFirestore ? OperationType.UPDATE : OperationType.CREATE,
       path
     );
   }
@@ -368,15 +445,20 @@ export async function deleteStaffPayslipInFirestore(
 }
 
 export function subscribeToShopStaffProfilesFirestore(
-  onUpdate: (profiles: Record<string, StaffEmployeeProfile>) => void
+  onUpdate: (profiles: Record<string, StaffEmployeeProfile>, meta: SnapshotSyncMeta) => void
 ): Unsubscribe {
   const q = query(collection(db, STAFF_PROFILES_COLLECTION), limit(200));
   return onSnapshot(
     q,
     (snapshot) => {
       const map: Record<string, StaffEmployeeProfile> = {};
+      const allDocIds = new Set<string>();
       for (const docSnap of snapshot.docs) {
+        allDocIds.add(docSnap.id);
         const d = docSnap.data();
+        if (typeof d.username === 'string' && d.username) {
+          allDocIds.add(d.username.toLowerCase());
+        }
         if (d.isArchived === true) continue;
         const username =
           typeof d.username === 'string' && d.username ? d.username : docSnap.id;
@@ -396,11 +478,45 @@ export function subscribeToShopStaffProfilesFirestore(
           qualification: typeof d.qualification === 'string' ? d.qualification : '',
           bio: typeof d.bio === 'string' ? d.bio : '',
           photoDataUrl: typeof d.photoDataUrl === 'string' ? d.photoDataUrl : '',
+          bankAccountHolderName:
+            typeof d.bankAccountHolderName === 'string' ? d.bankAccountHolderName : '',
+          bankName: typeof d.bankName === 'string' ? d.bankName : '',
+          bankAccountNumber:
+            typeof d.bankAccountNumber === 'string' ? d.bankAccountNumber : '',
+          bankIfscCode: typeof d.bankIfscCode === 'string' ? d.bankIfscCode : '',
+          bankBranchName: typeof d.bankBranchName === 'string' ? d.bankBranchName : '',
+          bankProofFileDataUrl:
+            typeof d.bankProofFileDataUrl === 'string' ? d.bankProofFileDataUrl : '',
+          bankProofFileName:
+            typeof d.bankProofFileName === 'string' ? d.bankProofFileName : '',
+          aadhaarNumber: typeof d.aadhaarNumber === 'string' ? d.aadhaarNumber : '',
+          aadhaarFileDataUrl:
+            typeof d.aadhaarFileDataUrl === 'string' ? d.aadhaarFileDataUrl : '',
+          aadhaarFileName:
+            typeof d.aadhaarFileName === 'string' ? d.aadhaarFileName : '',
+          panNumber: typeof d.panNumber === 'string' ? d.panNumber : '',
+          panFileDataUrl:
+            typeof d.panFileDataUrl === 'string' ? d.panFileDataUrl : '',
+          panFileName: typeof d.panFileName === 'string' ? d.panFileName : '',
+          staffStatus: d.staffStatus === 'inactive' ? 'inactive' : 'active',
+          baseSalary:
+            typeof d.baseSalary === 'number' && Number.isFinite(d.baseSalary)
+              ? d.baseSalary
+              : undefined,
+          loginConfigured:
+            typeof d.loginConfigured === 'boolean' ? d.loginConfigured : true,
+          lastPasswordChangedAt:
+            typeof d.lastPasswordChangedAt === 'string'
+              ? d.lastPasswordChangedAt
+              : undefined,
           profileUpdatedAt:
             typeof d.profileUpdatedAt === 'string' ? d.profileUpdatedAt : '',
         };
       }
-      onUpdate(map);
+      onUpdate(map, {
+        fromCache: snapshot.metadata.fromCache,
+        allDocIds,
+      });
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, STAFF_PROFILES_COLLECTION);
@@ -410,14 +526,17 @@ export function subscribeToShopStaffProfilesFirestore(
 
 export async function upsertShopStaffProfileInFirestore(
   profile: StaffEmployeeProfile,
-  alreadyExists: boolean
+  alreadyExists: boolean,
+  options?: UpsertFirestoreOptions
 ): Promise<void> {
   const safeId = sanitizeFirestoreRecordId(profile.username.toLowerCase());
   const path = `${STAFF_PROFILES_COLLECTION}/${safeId}`;
   const docRef = doc(db, STAFF_PROFILES_COLLECTION, safeId);
   const actor = getCurrentActorInfo();
+  const rawUsername = (profile.username || safeId).trim();
+  const safeUsername = (rawUsername.length >= 2 ? rawUsername : safeId).slice(0, 60);
   const mutableFields = {
-    fullName: (profile.fullName.trim() || profile.username || 'Staff').slice(0, 100),
+    fullName: (profile.fullName.trim() || safeUsername || 'Staff').slice(0, 100),
     phone: (profile.phone || '').slice(0, 20),
     designation: (profile.designation.trim() || 'Counter Staff').slice(0, 80),
     email: (profile.email || '').slice(0, 160),
@@ -429,39 +548,109 @@ export async function upsertShopStaffProfileInFirestore(
     qualification: (profile.qualification || '').slice(0, 120),
     bio: (profile.bio || '').slice(0, 300),
     photoDataUrl: (profile.photoDataUrl || '').slice(0, 300000),
+    bankAccountHolderName: (profile.bankAccountHolderName || '').slice(0, 100),
+    bankName: (profile.bankName || '').slice(0, 100),
+    bankAccountNumber: (profile.bankAccountNumber || '').slice(0, 30),
+    bankIfscCode: (profile.bankIfscCode || '').slice(0, 15),
+    bankBranchName: (profile.bankBranchName || '').slice(0, 100),
+    bankProofFileDataUrl: (profile.bankProofFileDataUrl || '').slice(0, 220000),
+    bankProofFileName: (profile.bankProofFileName || '').slice(0, 120),
+    aadhaarNumber: (profile.aadhaarNumber || '').slice(0, 20),
+    aadhaarFileDataUrl: (profile.aadhaarFileDataUrl || '').slice(0, 220000),
+    aadhaarFileName: (profile.aadhaarFileName || '').slice(0, 120),
+    panNumber: (profile.panNumber || '').slice(0, 15),
+    panFileDataUrl: (profile.panFileDataUrl || '').slice(0, 220000),
+    panFileName: (profile.panFileName || '').slice(0, 120),
+    staffStatus: profile.staffStatus === 'inactive' ? 'inactive' : 'active',
+    ...(typeof profile.baseSalary === 'number' &&
+    Number.isFinite(profile.baseSalary) &&
+    profile.baseSalary >= 0
+      ? { baseSalary: Math.min(10000000, Number(profile.baseSalary)) }
+      : {}),
+    ...(typeof profile.loginConfigured === 'boolean'
+      ? { loginConfigured: profile.loginConfigured }
+      : {}),
+    ...(profile.lastPasswordChangedAt
+      ? { lastPasswordChangedAt: profile.lastPasswordChangedAt.slice(0, 64) }
+      : {}),
     profileUpdatedAt: (profile.profileUpdatedAt || '').slice(0, 64),
     updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
 
+  let existsInFirestore = alreadyExists;
   let prev: Record<string, unknown> | undefined;
   try {
-    if (alreadyExists) {
-      const prevSnap = await getDoc(docRef);
-      prev = prevSnap.exists() ? prevSnap.data() : undefined;
+    const prevSnap = await getDoc(docRef);
+    existsInFirestore = prevSnap.exists();
+    prev = existsInFirestore ? prevSnap.data() : undefined;
+  } catch (error) {
+    if (options?.skipIfExists && isOfflineFirestoreError(error)) {
+      return;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (existsInFirestore && options?.skipIfExists) {
+    return;
+  }
+
+  try {
+    if (existsInFirestore) {
       await updateDoc(docRef, mutableFields);
     } else {
       await setDoc(docRef, {
         docId: safeId,
-        username: (profile.username.trim() || safeId).slice(0, 60),
+        username: safeUsername,
         createdBy: actor.actorEmail,
         createdAtTs: serverTimestamp(),
         ...mutableFields,
       });
     }
     void logAuditEvent({
-      action: alreadyExists ? 'update' : 'create',
+      action: existsInFirestore ? 'update' : 'create',
       collectionName: STAFF_PROFILES_COLLECTION,
       recordId: safeId,
-      recordLabel: `${mutableFields.fullName} (@${profile.username})`,
+      recordLabel: `${mutableFields.fullName} (@${safeUsername})`,
       previousValues: prev,
       updatedValues: mutableFields,
     });
   } catch (error) {
     handleFirestoreError(
       error,
-      alreadyExists ? OperationType.UPDATE : OperationType.CREATE,
+      existsInFirestore ? OperationType.UPDATE : OperationType.CREATE,
       path
     );
+  }
+}
+
+// Soft-archive staff profile in Firestore (permanent deletion disabled)
+export async function archiveShopStaffProfileInFirestore(
+  username: string,
+  reason = 'Archived by Admin from Staff Accounts'
+): Promise<void> {
+  const safeId = sanitizeFirestoreRecordId(username.toLowerCase());
+  const path = `${STAFF_PROFILES_COLLECTION}/${safeId}`;
+  const docRef = doc(db, STAFF_PROFILES_COLLECTION, safeId);
+  try {
+    const prevSnap = await getDoc(docRef);
+    if (!prevSnap.exists()) return;
+    const prev = prevSnap.data();
+    await updateDoc(docRef, {
+      ...buildArchivePatch(reason),
+      staffStatus: 'inactive',
+      loginConfigured: false,
+    });
+    void logAuditEvent({
+      action: 'archive',
+      collectionName: STAFF_PROFILES_COLLECTION,
+      recordId: safeId,
+      recordLabel: `${String(prev?.fullName || username)} (@${username})`,
+      previousValues: prev,
+      updatedValues: { isArchived: true, staffStatus: 'inactive', loginConfigured: false },
+      reason,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

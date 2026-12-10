@@ -18,16 +18,12 @@ function createFirestoreInstance(): Firestore {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
   try {
-    // Force HTTP long-polling in browser environments so proxies, firewalls,
-    // antivirus scanners, or sandboxed iframes cannot buffer WebChannel streams
-    // and trigger the 10-second offline timeout.
+    // Auto-detect long-polling so standard browsers use fast WebChannel streams
+    // and only fall back to HTTP long-polling behind restrictive proxies/firewalls.
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 20,
-        },
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );

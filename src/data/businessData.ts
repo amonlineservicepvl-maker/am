@@ -32,23 +32,24 @@ export const BUSINESS_INFO = {
   shortName: 'AM Designs',
   location: 'Punalvasal, Thanjavur, Tamil Nadu, India',
   shortLocation: 'Punalvasal, Thanjavur',
+  email: 'amonlineservicepvl@gmail.com',
   whatsappChannelUrl: 'https://whatsapp.com/channel/0029VbENItv1dAvwQuTDnG13',
   instagramHandle: '@amdesignsonlineservice',
   instagramUrl: 'https://www.instagram.com/amdesignsonlineservice/',
   phones: [
     {
       label: 'Primary Desk',
-      display: '63743 42173',
-      raw: '6374342173',
-      telHref: 'tel:+916374342173',
-      waNumber: '916374342173',
-    },
-    {
-      label: 'WhatsApp Desk',
       display: '80987 68727',
       raw: '8098768727',
       telHref: 'tel:+918098768727',
       waNumber: '918098768727',
+    },
+    {
+      label: 'WhatsApp Desk',
+      display: '63743 42173',
+      raw: '6374342173',
+      telHref: 'tel:+916374342173',
+      waNumber: '916374342173',
     },
   ],
   mapsSearchUrl:

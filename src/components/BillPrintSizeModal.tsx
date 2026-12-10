@@ -27,6 +27,7 @@ interface BillPrintSizeModalProps {
   onTriggerBrowserPrint: () => void;
   onDownloadHtml: () => void;
   printBlockedNotice: boolean;
+  onPdfGenerated?: (meta: { pdfFileName: string; pdfPaperSize: string }) => void;
   onClose: () => void;
 }
 
@@ -40,6 +41,7 @@ export function BillPrintSizeModal({
   onTriggerBrowserPrint,
   onDownloadHtml,
   printBlockedNotice,
+  onPdfGenerated,
   onClose,
 }: BillPrintSizeModalProps) {
   const [generatingPdf, setGeneratingPdf] = useState(false);
@@ -72,6 +74,10 @@ export function BillPrintSizeModal({
     try {
       const fileName = await downloadBillPdf(payload, paperSize, effectiveOrientation);
       setDownloadedFileName(fileName);
+      onPdfGenerated?.({
+        pdfFileName: fileName,
+        pdfPaperSize: `${spec.shortLabel} ${effectiveOrientation}`.slice(0, 24),
+      });
     } catch {
       setPdfError('Could not build PDF file. Please try again or use Printable HTML.');
     } finally {

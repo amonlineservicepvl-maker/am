@@ -80,7 +80,13 @@ export function saveVaultSectionPatch(patch: Partial<PermanentShopVault>): Perma
     try {
       const trimmedProfiles: Record<string, StaffEmployeeProfile> = {};
       for (const [k, v] of Object.entries(next.staffProfiles)) {
-        trimmedProfiles[k] = { ...v, photoDataUrl: '' };
+        trimmedProfiles[k] = {
+          ...v,
+          photoDataUrl: '',
+          bankProofFileDataUrl: '',
+          aadhaarFileDataUrl: '',
+          panFileDataUrl: '',
+        };
       }
       localStorage.setItem(
         VAULT_STORAGE_KEY,

@@ -214,15 +214,17 @@ export function subscribeToNalavariyamRecords(
 }
 
 export async function createNalavariyamRecordInFirestore(
-  record: Omit<NalavariyamRecord, 'createdAtMillis'>
+  record: Omit<NalavariyamRecord, 'createdAtMillis'>,
+  options?: { skipIfExists?: boolean }
 ): Promise<void> {
   const safeId = sanitizeNalavariyamId(record.id);
   const path = `${NALAVARIYAM_COLLECTION}/${safeId}`;
+  const docRef = doc(db, NALAVARIYAM_COLLECTION, safeId);
   const cleanPhone = normalizeMobileDigits(record.mobileNo);
   const actor = getCurrentActorInfo();
   const payload = {
     id: safeId,
-    customerName: record.customerName.trim().slice(0, 100),
+    customerName: (record.customerName.trim() || 'Customer').slice(0, 100),
     mobileNo: cleanPhone,
     boardType: (record.boardType.trim() || NALAVARIYAM_BOARDS[0]).slice(0, 80),
     serviceType: (record.serviceType.trim() || NALAVARIYAM_SERVICES[0]).slice(0, 120),
@@ -238,8 +240,20 @@ export async function createNalavariyamRecordInFirestore(
     createdAtTs: serverTimestamp(),
     updatedAtTs: serverTimestamp(),
   };
+  if (options?.skipIfExists) {
+    try {
+      const existingSnap = await getDoc(docRef);
+      if (existingSnap.exists()) return;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error ?? '').toLowerCase();
+      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+        return;
+      }
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  }
   try {
-    await setDoc(doc(db, NALAVARIYAM_COLLECTION, safeId), payload);
+    await setDoc(docRef, payload);
     void logAuditEvent({
       action: 'create',
       collectionName: NALAVARIYAM_COLLECTION,

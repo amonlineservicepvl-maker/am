@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Boxes,
   Check,
+  CheckCircle2,
   Laptop,
   Minus,
   Pencil,
@@ -81,7 +82,9 @@ export function StocksAssetsSection() {
         const missingInCloud = localAndServer.filter((i) => !cloudSet.has(i.id));
         if (missingInCloud.length > 0) {
           await Promise.allSettled(
-            missingInCloud.map((item) => createInventoryItemInFirestore(item))
+            missingInCloud.map((item) =>
+              createInventoryItemInFirestore(item, { skipIfExists: true })
+            )
           );
         }
         if (shopBearerToken && latestCloud.length > 0) {
@@ -94,9 +97,8 @@ export function StocksAssetsSection() {
       const unsubscribe = subscribeToShopInventory((nextItems) => {
         latestCloud = nextItems;
         cloudLoaded = true;
-        const merged = mergeByIdPreserveAll(nextItems, loadPermanentVault().inventory);
-        setItems(merged);
-        saveVaultSectionPatch({ inventory: merged });
+        setItems(nextItems);
+        saveVaultSectionPatch({ inventory: nextItems });
         void tryReconcile();
       });
 
@@ -104,7 +106,11 @@ export function StocksAssetsSection() {
         migratedLegacyRef.current = true;
         const legacyItems = loadLegacyLocalInventory();
         if (legacyItems.length > 0) {
-          Promise.all(legacyItems.map((item) => createInventoryItemInFirestore(item)))
+          Promise.all(
+            legacyItems.map((item) =>
+              createInventoryItemInFirestore(item, { skipIfExists: true })
+            )
+          )
             .then(() => clearLegacyLocalInventory())
             .catch(() => {
               // Retain local copy if migration fails
@@ -161,6 +167,8 @@ export function StocksAssetsSection() {
   const [condition, setCondition] = useState<AssetCondition>('Working');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [savingItem, setSavingItem] = useState(false);
 
   // Inline row edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -176,6 +184,14 @@ export function StocksAssetsSection() {
 
   const handleAddItem = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before adding stock or asset items.'
+      );
+      return;
+    }
     const cleanName = name.trim();
     if (cleanName.length < 2) {
       setFormError('Please enter a stock or asset name.');
@@ -197,30 +213,38 @@ export function StocksAssetsSection() {
       updatedAt: formatTimestamp(),
     };
 
+    setSavingItem(true);
     try {
       const withTs: ShopInventoryItem = { ...newItem, createdAtMillis: Date.now() };
+      // Confirm permanent Firebase Firestore save BEFORE updating state or showing success
+      await createInventoryItemInFirestore(withTs);
+      if (shopBearerToken) {
+        await saveShopInventoryOnServer(shopBearerToken, withTs).catch(() => {});
+      }
       const nextList = mergeByIdPreserveAll([withTs], items);
       saveVaultSectionPatch({ inventory: nextList });
       setItems(nextList);
-
-      if (isFirebaseShopOwner) {
-        await createInventoryItemInFirestore(withTs);
-      }
-      if (shopBearerToken) {
-        await saveShopInventoryOnServer(shopBearerToken, withTs);
-      }
       setFormError(null);
+      setFormSuccess(`Saved "${cleanName}" permanently to Firebase Cloud.`);
       setName('');
       setQuantity('1');
       setNotes('');
-    } catch {
-      setFormError('Could not save item to shop inventory.');
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save item to Firebase Cloud inventory.'
+      );
+    } finally {
+      setSavingItem(false);
     }
   };
 
   const handleQuickAddTemplate = async (
     template: (typeof QUICK_ADD_STOCK_TEMPLATES)[number]
   ) => {
+    setFormError(null);
+    setFormSuccess(null);
     const existing = items.find(
       (i) => i.name.toLowerCase() === template.name.toLowerCase()
     );
@@ -238,6 +262,13 @@ export function StocksAssetsSection() {
       return;
     }
 
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before adding template items.'
+      );
+      return;
+    }
+
     const created: ShopInventoryItem = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: template.name,
@@ -252,23 +283,33 @@ export function StocksAssetsSection() {
 
     try {
       const withTs: ShopInventoryItem = { ...created, createdAtMillis: Date.now() };
+      await createInventoryItemInFirestore(withTs);
+      if (shopBearerToken) {
+        await saveShopInventoryOnServer(shopBearerToken, withTs).catch(() => {});
+      }
       const nextList = mergeByIdPreserveAll([withTs], items);
       saveVaultSectionPatch({ inventory: nextList });
       setItems(nextList);
-
-      if (isFirebaseShopOwner) {
-        await createInventoryItemInFirestore(withTs);
-      }
-      if (shopBearerToken) {
-        await saveShopInventoryOnServer(shopBearerToken, withTs);
-      }
       setFormError(null);
-    } catch {
-      setFormError('Could not add template item.');
+      setFormSuccess(`Added "${template.name}" to Firebase Cloud inventory.`);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not add template item to Firebase Cloud.'
+      );
     }
   };
 
   const handleStepQuantity = async (id: string, delta: number) => {
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before updating stock quantities.'
+      );
+      return;
+    }
     const target = items.find((i) => i.id === id);
     if (!target) return;
     const updatedItem: ShopInventoryItem = {
@@ -277,18 +318,22 @@ export function StocksAssetsSection() {
       updatedAt: formatTimestamp(),
     };
     try {
+      await updateInventoryItemInFirestore(updatedItem);
+      if (shopBearerToken) {
+        await saveShopInventoryOnServer(shopBearerToken, updatedItem).catch(() => {});
+      }
       const nextList = items.map((row) => (row.id === id ? updatedItem : row));
       saveVaultSectionPatch({ inventory: nextList });
       setItems(nextList);
-
-      if (isFirebaseShopOwner) {
-        await updateInventoryItemInFirestore(updatedItem);
-      }
-      if (shopBearerToken) {
-        await saveShopInventoryOnServer(shopBearerToken, updatedItem);
-      }
-    } catch {
-      setFormError('Could not update stock quantity.');
+      setFormSuccess(
+        `Updated "${updatedItem.name}" quantity to ${updatedItem.quantity} ${updatedItem.unit} in Firebase Cloud.`
+      );
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update stock quantity in Firebase Cloud.'
+      );
     }
   };
 
@@ -307,6 +352,14 @@ export function StocksAssetsSection() {
 
   const saveRowEdit = async (id: string) => {
     if (!editDraft || editDraft.name.trim().length < 2) return;
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before editing inventory items.'
+      );
+      return;
+    }
     const existing = items.find((i) => i.id === id);
     const updatedItem: ShopInventoryItem = {
       id,
@@ -324,34 +377,42 @@ export function StocksAssetsSection() {
       createdAtMillis: existing?.createdAtMillis,
     };
     try {
+      await updateInventoryItemInFirestore(updatedItem);
+      if (shopBearerToken) {
+        await saveShopInventoryOnServer(shopBearerToken, updatedItem).catch(() => {});
+      }
       const nextList = items.map((row) => (row.id === id ? updatedItem : row));
       saveVaultSectionPatch({ inventory: nextList });
       setItems(nextList);
-
-      if (isFirebaseShopOwner) {
-        await updateInventoryItemInFirestore(updatedItem);
-      }
-      if (shopBearerToken) {
-        await saveShopInventoryOnServer(shopBearerToken, updatedItem);
-      }
       setEditingId(null);
       setEditDraft(null);
-    } catch {
-      setFormError('Could not update item details.');
+      setFormSuccess(`Updated "${updatedItem.name}" in Firebase Cloud.`);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update item details in Firebase Cloud.'
+      );
     }
   };
 
   const handleDeleteRow = async (id: string) => {
+    setFormError(null);
+    setFormSuccess(null);
+    if (!isFirebaseShopOwner) {
+      setFormError(
+        'Connect Firebase Cloud Database (click Connect Firebase Cloud in the top banner) before archiving inventory items.'
+      );
+      return;
+    }
     if (confirmDeleteId !== id) {
       setConfirmDeleteId(id);
       return;
     }
     try {
-      if (isFirebaseShopOwner) {
-        await deleteInventoryItemInFirestore(id);
-      }
+      await deleteInventoryItemInFirestore(id);
       if (shopBearerToken) {
-        await deleteShopInventoryOnServer(shopBearerToken, id);
+        await deleteShopInventoryOnServer(shopBearerToken, id).catch(() => {});
       }
       const nextList = items.filter((row) => row.id !== id);
       saveVaultSectionPatch({ inventory: nextList });
@@ -361,8 +422,15 @@ export function StocksAssetsSection() {
         setEditingId(null);
         setEditDraft(null);
       }
-    } catch {
-      setFormError('Could not delete item.');
+      setFormSuccess(
+        'Inventory item archived safely in Firebase Cloud (restorable anytime from Backup & Vault).'
+      );
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not archive item in Firebase Cloud.'
+      );
     }
   };
 
@@ -488,6 +556,16 @@ export function StocksAssetsSection() {
                 >
                   <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{formError}</span>
+                </div>
+              )}
+
+              {formSuccess && (
+                <div
+                  role="status"
+                  className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                  <span>{formSuccess}</span>
                 </div>
               )}
 
@@ -651,10 +729,11 @@ export function StocksAssetsSection() {
 
                 <button
                   type="submit"
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 via-blue-600 to-cyan-600 px-4 py-2 text-sm font-bold text-white shadow-sm shadow-blue-600/20 transition-all hover:brightness-110 whitespace-nowrap"
+                  disabled={savingItem}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 via-blue-600 to-cyan-600 px-4 py-2 text-sm font-bold text-white shadow-sm shadow-blue-600/20 transition-all hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Add to Register</span>
+                  <span>{savingItem ? 'Saving to Firebase...' : 'Add to Register'}</span>
                 </button>
               </div>
               </div>

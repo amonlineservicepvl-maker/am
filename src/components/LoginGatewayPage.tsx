@@ -18,6 +18,7 @@ import {
   PhoneCall,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Smartphone,
   UserPlus,
 } from 'lucide-react';
@@ -159,6 +160,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
     completeCustomerPasswordReset,
     completeAdminPasswordReset,
     changeAdminPassword,
+    sendAdminFirebasePasswordResetEmail,
     signInWithMobileCustomer,
     sendCustomerPhoneOtp,
     verifyCustomerPhoneOtp,
@@ -244,6 +246,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
 
   // Feedback states
   const [localError, setLocalError] = useState<string | null>(null);
+  const [firebaseRecoveryNotice, setFirebaseRecoveryNotice] = useState<string | null>(null);
   const [ownerVerifyNotice, setOwnerVerifyNotice] = useState<string | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [copiedCurrentHost, setCopiedCurrentHost] = useState(false);
@@ -2077,9 +2080,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                               The serverless API may be restarting. Click Retry below, and verify
                               your Vercel{' '}
                               <code className="font-mono font-semibold">CORS_ALLOWED_ORIGINS</code>{' '}
-                              and{' '}
-                              <code className="font-mono font-semibold">SHOP_STAFF_USERNAME</code>{' '}
-                              settings if the issue persists.
+                              setting if the issue persists.
                             </>
                           )}
                         </p>
@@ -2200,41 +2201,14 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                   className="mt-5 space-y-4"
                 >
                   {adminResetStep === 'none' && (
-                    <div className="space-y-3">
-                      <div className="rounded-2xl border border-rose-200/80 bg-gradient-to-br from-white via-rose-50/40 to-amber-50/40 p-3.5 shadow-2xs">
-                        <button
-                          type="button"
-                          disabled={signingIn}
-                          onClick={() => void signInWithGoogle('shop')}
-                          className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-900 shadow-sm transition-all hover:border-rose-400 hover:bg-rose-50/30 hover:shadow disabled:opacity-60"
-                        >
-                          <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
-                            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
-                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
-                          </svg>
-                          <span>
-                            {signingIn
-                              ? 'Signing in with Google...'
-                              : 'Sign in with Google (Firebase Admin)'}
-                          </span>
-                        </button>
-                        <p className="mt-2 text-center text-[11px] font-medium text-slate-600">
-                          Shop Owner Google Account:{' '}
-                          <span className="font-mono font-semibold text-slate-900">
-                            {SHOP_OWNER_EMAIL}
-                          </span>
-                        </p>
-                      </div>
-
-                      <div className="relative flex items-center py-0.5">
-                        <div className="flex-grow border-t border-slate-200" />
-                        <span className="mx-3 shrink-0 text-[11px] font-medium text-slate-500">
-                          or Admin ID &amp; Password
-                        </span>
-                        <div className="flex-grow border-t border-slate-200" />
-                      </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/50 px-3.5 py-2.5 text-[11px] font-semibold text-rose-950">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
+                        <span>Authorized Admin Only · Username &amp; Password</span>
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 text-[10px] font-bold text-rose-800 border border-rose-200">
+                        No Public Sign-Up
+                      </span>
                     </div>
                   )}
 
@@ -2247,7 +2221,9 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                             aria-hidden="true"
                           />
                           <p className="text-sm font-bold text-slate-950">
-                            Reset or Change Admin Password
+                            {adminForgotMethod === 'current'
+                              ? 'Change Admin Password'
+                              : 'Forgot Password / Admin Recovery'}
                           </p>
                         </div>
                         <button
@@ -2255,6 +2231,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                           onClick={() => {
                             setAdminResetStep('none');
                             setLocalError(null);
+                            setFirebaseRecoveryNotice(null);
                             clearAuthError();
                           }}
                           className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-950"
@@ -2270,6 +2247,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                           onClick={() => {
                             setAdminForgotMethod('current');
                             setLocalError(null);
+                            setFirebaseRecoveryNotice(null);
                             clearAuthError();
                           }}
                           className={`min-h-[36px] rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
@@ -2285,6 +2263,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                           onClick={() => {
                             setAdminForgotMethod('email');
                             setLocalError(null);
+                            setFirebaseRecoveryNotice(null);
                             clearAuthError();
                           }}
                           className={`min-h-[36px] rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
@@ -2293,7 +2272,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                               : 'text-slate-700 hover:bg-slate-100'
                           }`}
                         >
-                          Owner Email Reset
+                          Forgot / Recovery
                         </button>
                       </div>
 
@@ -2304,7 +2283,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                               htmlFor="gw-admin-forgot-email"
                               className="block text-xs font-semibold text-slate-700"
                             >
-                              Verified Shop Owner Email ID{' '}
+                              Authorized Shop Owner Email{' '}
                               <span className="text-red-600">*</span>
                             </label>
                             <input
@@ -2320,24 +2299,53 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                           <button
                             type="button"
                             disabled={signingIn}
-                            onClick={() => void handleAdminForgotRequest(false)}
+                            onClick={() => void handleAdminForgotRequest(true)}
                             className={`inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all disabled:opacity-60 whitespace-nowrap ${meta.primaryBtnGradient}`}
                           >
-                            <MailCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                             <span>
                               {signingIn
-                                ? 'Sending Reset Link...'
-                                : `Send Reset Link to ${SHOP_OWNER_EMAIL}`}
+                                ? 'Verifying Shop Owner...'
+                                : 'Verify Owner Identity via Firebase'}
                             </span>
                           </button>
 
-                          {!emailDeliveryConfigured && (
-                            <p className="text-[11px] leading-relaxed text-slate-600">
-                              If email delivery is not configured on this server, switch to{' '}
-                              <strong>Use Current Password</strong> above to change your Admin
-                              password directly.
+                          {emailDeliveryConfigured && (
+                            <button
+                              type="button"
+                              disabled={signingIn}
+                              onClick={() => void handleAdminForgotRequest(false)}
+                              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-white px-4 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-50 disabled:opacity-60"
+                            >
+                              <MailCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>Send Recovery Link to {SHOP_OWNER_EMAIL}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={signingIn}
+                            onClick={async () => {
+                              setLocalError(null);
+                              const res = await sendAdminFirebasePasswordResetEmail();
+                              setFirebaseRecoveryNotice(res.message);
+                            }}
+                            className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                          >
+                            <MailCheck className="h-3.5 w-3.5 shrink-0 text-blue-700" aria-hidden="true" />
+                            <span>Send Firebase Password Reset Email</span>
+                          </button>
+
+                          {firebaseRecoveryNotice && (
+                            <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] font-medium text-blue-950">
+                              {firebaseRecoveryNotice}
                             </p>
                           )}
+
+                          <p className="text-[11px] leading-relaxed text-slate-600">
+                            Only verified Shop Owner (<strong>{SHOP_OWNER_EMAIL}</strong>) can issue
+                            a single-use 15-minute recovery token to reset the Admin password.
+                          </p>
                         </div>
                       ) : (
                         <form
@@ -2734,102 +2742,6 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                         </span>
                       </button>
                     </div>
-                  ) : shopAuthSetupRequired ? (
-                    <form
-                      onSubmit={(e) => void handleAdminSetupSubmit(e)}
-                      noValidate
-                      className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4"
-                    >
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">
-                          Activate Admin Login
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
-                          Set your Admin Username &amp; Password below to activate the Admin Portal.
-                        </p>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="gw-admin-setup-user"
-                          className="block text-[11px] font-semibold text-slate-700"
-                        >
-                          Admin Username <span className="text-red-600">*</span>
-                        </label>
-                        <input
-                          id="gw-admin-setup-user"
-                          type="text"
-                          autoComplete="username"
-                          value={adminUsername}
-                          onChange={(e) => setAdminUsername(e.target.value)}
-                          placeholder="Enter admin username"
-                          className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="gw-admin-setup-pass"
-                          className="block text-[11px] font-semibold text-slate-700"
-                        >
-                          Admin Password <span className="text-red-600">*</span>
-                        </label>
-                        <div className="relative mt-1">
-                          <input
-                            id="gw-admin-setup-pass"
-                            type={showAdminPassword ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            value={adminPassword}
-                            onChange={(e) => setAdminPassword(e.target.value)}
-                            placeholder="Minimum 6 characters"
-                            className="block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowAdminPassword((prev) => !prev)}
-                            aria-label={
-                              showAdminPassword ? 'Hide password' : 'Show password'
-                            }
-                            className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-800"
-                          >
-                            {showAdminPassword ? (
-                              <EyeOff className="h-4 w-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="h-4 w-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="gw-admin-setup-confirm"
-                          className="block text-[11px] font-semibold text-slate-700"
-                        >
-                          Confirm Password <span className="text-red-600">*</span>
-                        </label>
-                        <input
-                          id="gw-admin-setup-confirm"
-                          type={showAdminPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          value={adminPasswordConfirm}
-                          onChange={(e) => setAdminPasswordConfirm(e.target.value)}
-                          placeholder="Re-enter admin password"
-                          className="mt-1 block min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={signingIn}
-                        className={`inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all disabled:opacity-60 whitespace-nowrap ${meta.primaryBtnGradient}`}
-                      >
-                        <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          {signingIn ? 'Saving Admin Login...' : 'Save Admin Login & Enter'}
-                        </span>
-                      </button>
-                    </form>
                   ) : (
                     <div className="space-y-3.5">
                       <form
@@ -2842,7 +2754,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                             htmlFor="gw-admin-user"
                             className="block text-xs font-semibold text-slate-700"
                           >
-                            Admin Username or Owner Email <span className="text-red-600">*</span>
+                            Admin Username <span className="text-red-600">*</span>
                           </label>
                           <input
                             id="gw-admin-user"
@@ -2850,33 +2762,18 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                             autoComplete="username"
                             value={adminUsername}
                             onChange={(e) => setAdminUsername(e.target.value)}
-                            placeholder={`Enter admin username or ${SHOP_OWNER_EMAIL}`}
+                            placeholder="Enter Admin username"
                             className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
                           />
                         </div>
 
                         <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <label
-                              htmlFor="gw-admin-pass"
-                              className="block text-xs font-semibold text-slate-700"
-                            >
-                              Admin Password <span className="text-red-600">*</span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLocalError(null);
-                                clearAuthError();
-                                setPasswordResetSuccessNote(null);
-                                setAdminForgotMethod('current');
-                                setAdminResetStep('verify');
-                              }}
-                              className="text-xs font-semibold text-rose-700 hover:underline"
-                            >
-                              Change / Forgot Password?
-                            </button>
-                          </div>
+                          <label
+                            htmlFor="gw-admin-pass"
+                            className="block text-xs font-semibold text-slate-700"
+                          >
+                            Admin Password <span className="text-red-600">*</span>
+                          </label>
                           <div className="relative mt-1">
                             <input
                               id="gw-admin-pass"
@@ -2884,7 +2781,7 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                               autoComplete="current-password"
                               value={adminPassword}
                               onChange={(e) => setAdminPassword(e.target.value)}
-                              placeholder="Enter admin password"
+                              placeholder="Enter Admin password"
                               className="block min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-3.5 pr-10 text-sm text-slate-900 focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-100"
                             />
                             <button
@@ -2900,6 +2797,37 @@ export function PortalLoginCard({ showLogo = true }: { showLogo?: boolean } = {}
                               ) : (
                                 <Eye className="h-4 w-4" aria-hidden="true" />
                               )}
+                            </button>
+                          </div>
+
+                          <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLocalError(null);
+                                clearAuthError();
+                                setPasswordResetSuccessNote(null);
+                                setFirebaseRecoveryNotice(null);
+                                setAdminForgotMethod('current');
+                                setAdminResetStep('verify');
+                              }}
+                              className="font-semibold text-slate-700 hover:text-rose-700 hover:underline"
+                            >
+                              Change Password
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLocalError(null);
+                                clearAuthError();
+                                setPasswordResetSuccessNote(null);
+                                setFirebaseRecoveryNotice(null);
+                                setAdminForgotMethod('email');
+                                setAdminResetStep('verify');
+                              }}
+                              className="font-semibold text-rose-700 hover:underline"
+                            >
+                              Forgot Password / Recovery?
                             </button>
                           </div>
                         </div>

@@ -372,7 +372,6 @@ async function generateThermalPdf(
   );
 
   const logoBlockH = logoDataUrl ? (isMini58 ? 16 : 20) : 0;
-  const verifiedBannerH = isVerifiedPaid ? (isMini58 ? 15 : 17) : 0;
   const qrBlockH = payload.showQr && qrDataUrl && !isVerifiedPaid ? (isMini58 ? 25 : 29) : 0;
   const stampBlockH = stampDataUrl ? (isMini58 ? 38 : 48) : 14;
   const notesLines = payload.notes.trim()
@@ -388,7 +387,6 @@ async function generateThermalPdf(
       10 + // table header
       Math.max(12, itemsTotalHeight) +
       26 + // totals box
-      verifiedBannerH +
       notesLines * lineH +
       qrBlockH +
       stampBlockH +
@@ -552,32 +550,6 @@ async function generateThermalPdf(
   );
   y += 9;
 
-  if (isVerifiedPaid) {
-    doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(16, 185, 129);
-    doc.setLineDashPattern([], 0);
-    doc.roundedRect(margin, y - 2, contentWidth, isMini58 ? 12.5 : 14, 1.5, 1.5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(smallFont + 0.4);
-    doc.setTextColor(4, 120, 87);
-    doc.text('PAYMENT SUCCESSFUL', pageWidth / 2, y + 2, { align: 'center' });
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(smallFont - 0.6);
-    doc.setTextColor(6, 95, 70);
-    const refText = payload.paymentUtr
-      ? `UTR: ${payload.paymentUtr}`
-      : payload.paymentTransactionId
-        ? `Txn: ${payload.paymentTransactionId}`
-        : 'Verified Payment';
-    doc.text(refText.slice(0, isMini58 ? 28 : 38), pageWidth / 2, y + 5.8, { align: 'center' });
-    if (payload.paymentDate) {
-      doc.text(payload.paymentDate.slice(0, isMini58 ? 28 : 38), pageWidth / 2, y + 9.2, {
-        align: 'center',
-      });
-    }
-    y += isMini58 ? 13.5 : 15;
-  }
-
   if (payload.notes.trim()) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(smallFont);
@@ -627,7 +599,7 @@ async function generateThermalPdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallFont - 0.6);
   doc.setTextColor(100, 116, 139);
-  doc.text(BUSINESS_INFO.instagramHandle, pageWidth / 2, y, { align: 'center' });
+  doc.text(`Email : ${BUSINESS_INFO.email}`, pageWidth / 2, y, { align: 'center' });
 
   return doc.output('blob');
 }
@@ -645,7 +617,6 @@ async function generateSheetPdf(
     orientation
   );
   const normalizedStatus = normalizePdfPaymentStatus(payload.paymentStatus);
-  const isVerifiedPaid = normalizedStatus === 'PAID' && Boolean(payload.paymentVerified);
 
   const doc = new jsPDF({
     orientation: effectiveOrientation,
@@ -694,7 +665,7 @@ async function generateSheetPdf(
   doc.setTextColor(71, 85, 105);
   doc.text(BUSINESS_INFO.location, headerTextX, y + 9.2 * scale);
   doc.text(
-    `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}  ·  ${BUSINESS_INFO.instagramHandle}`,
+    `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}  ·  Email : ${BUSINESS_INFO.email}`,
     headerTextX,
     y + 13.0 * scale
   );
@@ -783,52 +754,7 @@ async function generateSheetPdf(
     align: 'right',
   });
 
-  y += metaBoxH + 3.5 * scale;
-
-  // Prominent Green Verified Payment Banner when payment is confirmed
-  if (isVerifiedPaid) {
-    const bannerH = 11.5 * scale;
-    doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(16, 185, 129);
-    doc.roundedRect(margin, y, contentWidth, bannerH, 1.8 * scale, 1.8 * scale, 'FD');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(bodySize);
-    doc.setTextColor(4, 120, 87);
-    doc.text('PAYMENT SUCCESSFUL — VERIFIED', margin + 3.5 * scale, y + 4.8 * scale);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(smallSize * 0.92);
-    doc.setTextColor(6, 95, 70);
-    const refDetails = [
-      payload.paymentUtr ? `UTR / Ref: ${payload.paymentUtr}` : '',
-      payload.paymentTransactionId ? `Txn ID: ${payload.paymentTransactionId}` : '',
-      payload.paymentDate ? `Date: ${payload.paymentDate}` : '',
-    ]
-      .filter(Boolean)
-      .join('  ·  ');
-    doc.text(
-      refDetails || 'Payment verified and recorded permanently.',
-      margin + 3.5 * scale,
-      y + 9.0 * scale
-    );
-
-    if ((payload.paidAmount ?? payload.netPayable) > 0) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(bodySize);
-      doc.setTextColor(4, 120, 87);
-      doc.text(
-        formatPdfRs(payload.paidAmount ?? payload.netPayable),
-        widthMm - margin - 3.5 * scale,
-        y + 6.9 * scale,
-        { align: 'right' }
-      );
-    }
-
-    y += bannerH + 3.5 * scale;
-  } else {
-    y += 1.5 * scale;
-  }
+  y += metaBoxH + 5.0 * scale;
 
   // Table Columns
   const colIdxW = 10 * scale;
@@ -1049,7 +975,7 @@ async function generateSheetPdf(
     y + 10.5 * scale
   );
   doc.text(
-    `Support: ${BUSINESS_INFO.phones[0].display} · ${BUSINESS_INFO.instagramHandle}`,
+    `Support: ${BUSINESS_INFO.phones[0].display} · Email : ${BUSINESS_INFO.email}`,
     footerLeftX,
     y + 14.5 * scale
   );
@@ -1161,7 +1087,6 @@ export function buildPrintableBillHtmlDocument(
   const cleanPhone = escapeHtml(payload.customerPhone || 'Not provided');
   const cleanPayMode = escapeHtml(payload.paymentMode);
   const normalizedStatus = normalizePdfPaymentStatus(payload.paymentStatus);
-  const isVerifiedPaid = normalizedStatus === 'PAID' && Boolean(payload.paymentVerified);
   const cleanPayStatus = escapeHtml(normalizedStatus);
   const statusBadgeColor =
     normalizedStatus === 'PAID'
@@ -1177,13 +1102,10 @@ export function buildPrintableBillHtmlDocument(
   const cleanPhones = escapeHtml(
     `${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}`
   );
-  const cleanInsta = escapeHtml(BUSINESS_INFO.instagramHandle);
+  const cleanEmail = escapeHtml(`Email : ${BUSINESS_INFO.email}`);
   const qrUrl = escapeHtml(toSafeAssetUrl(payload.qrImageSrc));
   const stampUrl = escapeHtml(toSafeAssetUrl(payload.stampImageSrc));
   const logoUrl = escapeHtml(toSafeAssetUrl(payload.logoImageSrc || DEFAULT_STUDIO_LOGO_SRC));
-  const cleanUtr = escapeHtml(payload.paymentUtr ?? '');
-  const cleanTxnId = escapeHtml(payload.paymentTransactionId ?? '');
-  const cleanPayDate = escapeHtml(payload.paymentDate ?? '');
 
   const rowsHtml = payload.items
     .map((row, idx) => {
@@ -1268,7 +1190,7 @@ export function buildPrintableBillHtmlDocument(
           <div>
             <h1>${cleanBizName}</h1>
             <p class="muted">${cleanBizLoc}</p>
-            <p class="muted">Ph: ${cleanPhones} &middot; ${cleanInsta}</p>
+            <p class="muted">Ph: ${cleanPhones} &middot; ${cleanEmail}</p>
           </div>
         </div>
         <div style="text-align:right">
@@ -1278,14 +1200,6 @@ export function buildPrintableBillHtmlDocument(
           <div style="display:inline-block;margin-top:5px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;${statusBadgeColor}">${cleanPayStatus}</div>
         </div>
       </div>
-
-      ${isVerifiedPaid ? `<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#ecfdf5;border:1.5px solid #10b981;color:#065f46;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <div>
-          <div style="font-size:12px;font-weight:800;color:#047857;letter-spacing:0.03em;">&#10004; PAYMENT SUCCESSFUL — VERIFIED</div>
-          <div style="font-size:11px;margin-top:2px;">${[cleanUtr ? `UTR: ${cleanUtr}` : '', cleanTxnId ? `Txn ID: ${cleanTxnId}` : '', cleanPayDate ? `Date: ${cleanPayDate}` : ''].filter(Boolean).join(' &middot; ') || 'Payment verified and permanently recorded.'}</div>
-        </div>
-        <div style="font-size:14px;font-weight:800;color:#047857;">&#8377;${(payload.paidAmount ?? payload.netPayable).toFixed(2)}</div>
-      </div>` : ''}
 
       <div class="meta">
         <div>
@@ -1329,7 +1243,7 @@ export function buildPrintableBillHtmlDocument(
           ${payload.showQr ? `<img class="qr" src="${qrUrl}" alt="UPI QR" />` : ''}
           <div>
             <strong>Thank you for choosing AM</strong>
-            <div class="muted">Punalvasal, Thanjavur &middot; ${cleanInsta}</div>
+            <div class="muted">Punalvasal, Thanjavur &middot; ${cleanEmail}</div>
           </div>
         </div>
         <div class="sig-block">

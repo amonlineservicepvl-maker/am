@@ -97,6 +97,9 @@ export interface SavedBillRecord {
   totalAmount?: number;
   pointsEarned: number;
   pointsRedeemed: number;
+  pdfFileName?: string;
+  pdfPaperSize?: string;
+  pdfGeneratedAt?: string;
   createdAtMillis?: number;
   isArchived?: boolean;
 }
@@ -577,6 +580,10 @@ export function subscribeToSavedBills(
             typeof d.pointsEarned === 'number' ? Math.trunc(d.pointsEarned) : 0,
           pointsRedeemed:
             typeof d.pointsRedeemed === 'number' ? Math.trunc(d.pointsRedeemed) : 0,
+          pdfFileName: typeof d.pdfFileName === 'string' ? d.pdfFileName : undefined,
+          pdfPaperSize: typeof d.pdfPaperSize === 'string' ? d.pdfPaperSize : undefined,
+          pdfGeneratedAt:
+            typeof d.pdfGeneratedAt === 'string' ? d.pdfGeneratedAt : undefined,
           createdAtMillis: tsMillis,
         });
       }
@@ -690,6 +697,15 @@ export async function upsertSavedBillInFirestore(
     totalAmount: safeTotalAmount,
     pointsEarned: Math.max(0, Math.trunc(bill.pointsEarned || 0)),
     pointsRedeemed: Math.max(0, Math.trunc(bill.pointsRedeemed || 0)),
+    ...(bill.pdfFileName
+      ? { pdfFileName: String(bill.pdfFileName).trim().slice(0, 160) }
+      : {}),
+    ...(bill.pdfPaperSize
+      ? { pdfPaperSize: String(bill.pdfPaperSize).trim().slice(0, 24) }
+      : {}),
+    ...(bill.pdfGeneratedAt
+      ? { pdfGeneratedAt: String(bill.pdfGeneratedAt).trim().slice(0, 64) }
+      : {}),
     updatedBy: actor.actorEmail,
     updatedAtTs: serverTimestamp(),
   };
@@ -1048,6 +1064,45 @@ export async function deleteSavedBillInFirestore(
       updatedValues: { isArchived: true },
       reason,
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// Records the generated PDF filename, paper size, and timestamp directly on /bills/{billNo}
+export async function recordBillPdfReferenceInFirestore(
+  billNo: string,
+  meta: { pdfFileName: string; pdfPaperSize: string }
+): Promise<{ pdfFileName: string; pdfPaperSize: string; pdfGeneratedAt: string }> {
+  const cleanBillNo = sanitizeBillDocId(billNo);
+  const path = `${BILLS_COLLECTION}/${cleanBillNo}`;
+  const docRef = doc(db, BILLS_COLLECTION, cleanBillNo);
+  const actor = getCurrentActorInfo();
+  const pdfFileName = meta.pdfFileName.trim().slice(0, 160);
+  const pdfPaperSize = meta.pdfPaperSize.trim().slice(0, 24);
+  const pdfGeneratedAt = formatIstTimestamp().slice(0, 64);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (!existingSnap.exists()) {
+      return { pdfFileName, pdfPaperSize, pdfGeneratedAt };
+    }
+    await updateDoc(docRef, {
+      pdfFileName,
+      pdfPaperSize,
+      pdfGeneratedAt,
+      updatedBy: actor.actorEmail,
+      updatedAtTs: serverTimestamp(),
+    });
+    void logAuditEvent({
+      action: 'update',
+      collectionName: BILLS_COLLECTION,
+      recordId: cleanBillNo,
+      recordLabel: `PDF Exported: ${cleanBillNo} (${pdfPaperSize})`,
+      updatedValues: { pdfFileName, pdfPaperSize, pdfGeneratedAt },
+      reason: 'Recorded bill PDF export reference in Firestore',
+    });
+    return { pdfFileName, pdfPaperSize, pdfGeneratedAt };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

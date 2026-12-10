@@ -79,6 +79,7 @@ import {
   loadLegacyLocalCreditsAndBills,
   normalizePaymentStatus,
   peekNextBillNumberFromFirestore,
+  recordBillPdfReferenceInFirestore,
   sanitizeBillDocId,
   subscribeToCustomerCredits,
   subscribeToSavedBills,
@@ -748,7 +749,7 @@ export function OnlineBillingPaymentsSection({
       ? `Rs.${billingMath.netPayable.toFixed(2)}`
       : 'As Quoted';
 
-    return `AM Designs & Online Service Centre (Punalvasal, Thanjavur): Hi ${nameLabel}, Bill ${billNumber} for ${servicePreview}. Net Total: ${totalLabel} (${paymentMode} - ${paymentStatus}). Thank you! Ph: 6374342173.`;
+    return `AM Designs & Online Service Centre (Punalvasal, Thanjavur): Hi ${nameLabel}, Bill ${billNumber} for ${servicePreview}. Net Total: ${totalLabel} (${paymentMode} - ${paymentStatus}). Thank you! Ph: ${BUSINESS_INFO.phones[0].raw}.`;
   };
 
   const smsHref = useMemo(() => {
@@ -1484,13 +1485,18 @@ export function OnlineBillingPaymentsSection({
 
   const handleDeleteCustomerCredit = async (phoneToRemove: string) => {
     if (!isAdmin) {
-      setBillError('Only Admin can delete customer credit records.');
+      setBillError('Only Admin can archive customer credit records.');
       return;
     }
+    if (!isFirebaseShopOwner) {
+      setBillError(
+        'Connect Firebase Cloud Database (sign in with Admin cloud account) before archiving customer records.'
+      );
+      return;
+    }
+    setBillError(null);
     try {
-      if (isFirebaseShopOwner) {
-        await deleteCustomerCreditInFirestore(phoneToRemove);
-      }
+      await deleteCustomerCreditInFirestore(phoneToRemove);
       if (shopBearerToken) {
         await deleteShopCreditOnServer(shopBearerToken, phoneToRemove).catch(() => {});
       }
@@ -1505,13 +1511,23 @@ export function OnlineBillingPaymentsSection({
       if (normalizedCustomerPhone === phoneToRemove) {
         setRedeemCreditsInput('');
       }
-    } catch {
-      setBillError('Unable to delete customer credit record right now.');
+      setVaultNotice(
+        `Archived customer credit record (${phoneToRemove}) in Firebase Cloud. Restore anytime from Backup & Vault.`
+      );
+    } catch (err) {
+      const diagnosed = formatFriendlyFirestoreBillError(err);
+      setBillError(diagnosed.message);
     }
   };
 
   const handleSaveCustomerCreditEdit = async (cust: CustomerCreditRecord) => {
     if (!isAdmin) return;
+    if (!isFirebaseShopOwner) {
+      setBillError(
+        'Connect Firebase Cloud Database (sign in with Admin cloud account) before updating customer credit records.'
+      );
+      return;
+    }
     const cleanName = editCreditName.trim() || cust.name;
     const parsedPoints = Math.max(0, Math.trunc(Number.parseInt(editCreditPoints, 10) || 0));
     const updated: CustomerCreditRecord = {
@@ -1520,10 +1536,9 @@ export function OnlineBillingPaymentsSection({
       pointsBalance: parsedPoints,
       lastUpdated: getFormattedNow(),
     };
+    setBillError(null);
     try {
-      if (isFirebaseShopOwner) {
-        await upsertCustomerCreditInFirestore(updated);
-      }
+      await upsertCustomerCreditInFirestore(updated, true);
       if (shopBearerToken) {
         await saveShopCreditOnServer(shopBearerToken, updated).catch(() => {});
       }
@@ -1531,9 +1546,10 @@ export function OnlineBillingPaymentsSection({
       setCustomersMap(next);
       saveVaultSectionPatch({ credits: next });
       setEditingCreditPhone(null);
-      setVaultNotice(`Updated customer credit record for ${cleanName}.`);
-    } catch {
-      setBillError('Unable to update customer credit record right now.');
+      setVaultNotice(`Saved customer credit update for ${cleanName} to Firebase Cloud.`);
+    } catch (err) {
+      const diagnosed = formatFriendlyFirestoreBillError(err);
+      setBillError(diagnosed.message);
     }
   };
 
@@ -1542,12 +1558,16 @@ export function OnlineBillingPaymentsSection({
       setBillError('Only Admin can archive saved bills.');
       return;
     }
+    if (!isFirebaseShopOwner) {
+      setBillError(
+        'Connect Firebase Cloud Database (sign in with Admin cloud account) before archiving saved bills.'
+      );
+      return;
+    }
     setBillError(null);
     setVaultNotice(null);
     try {
-      if (isFirebaseShopOwner) {
-        await deleteSavedBillInFirestore(billNoToDelete);
-      }
+      await deleteSavedBillInFirestore(billNoToDelete);
       if (shopBearerToken) {
         await deleteShopBillOnServer(shopBearerToken, billNoToDelete).catch(() => {});
       }
@@ -1562,7 +1582,7 @@ export function OnlineBillingPaymentsSection({
         setViewingBill(null);
       }
       setVaultNotice(
-        `Archived Bill ${billNoToDelete}. Permanent deletion is disabled — restore anytime from Backup & Vault.`
+        `Archived Bill ${billNoToDelete} in Firebase Cloud. Permanent deletion is disabled — restore anytime from Backup & Vault.`
       );
     } catch (err) {
       const diagnosed = formatFriendlyFirestoreBillError(err);
@@ -1682,14 +1702,7 @@ export function OnlineBillingPaymentsSection({
     setSavedFeedback(null);
     setBillError(null);
     setDuplicateConflictBillNo(null);
-    setBillItems([
-      {
-        id: `${Date.now()}`,
-        name: 'TNEB Electricity Bill Payment',
-        qty: 1,
-        rate: '',
-      },
-    ]);
+    setBillItems([]);
   };
 
   const handleLoadIncomingItemToBill = (item: {
@@ -1810,11 +1823,32 @@ export function OnlineBillingPaymentsSection({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const persistPdfReferenceIfSaved = async (meta: {
+    pdfFileName: string;
+    pdfPaperSize: string;
+  }) => {
+    if (!isFirebaseShopOwner) return;
+    const targetBillNo = sanitizeBillDocId(editingBillNo || billNumber);
+    const isSavedInCloud = recentBills.some(
+      (b) => sanitizeBillDocId(b.billNo) === targetBillNo
+    );
+    if (!isSavedInCloud) return;
+    try {
+      await recordBillPdfReferenceInFirestore(targetBillNo, meta);
+    } catch {
+      // PDF download already succeeded; non-blocking reference update
+    }
+  };
+
   const handleDownloadDirectPdf = async () => {
     if (!validateBeforeSave(false)) return;
     setDownloadingDirectPdf(true);
     try {
-      await downloadBillPdf(billPrintPayload, paperSize, printOrientation);
+      const fileName = await downloadBillPdf(billPrintPayload, paperSize, printOrientation);
+      await persistPdfReferenceIfSaved({
+        pdfFileName: fileName,
+        pdfPaperSize: `${activePaperSpec.shortLabel} ${printOrientation}`.slice(0, 24),
+      });
     } catch {
       setBillError(
         'Could not build PDF right now. Try opening Print Bill to export or download HTML.'
@@ -2942,29 +2976,7 @@ export function OnlineBillingPaymentsSection({
               </div>
 
               {/* Contextual Payment Verification / Confirmation Panel (UPI QR hidden for Cash & other non-UPI modes) */}
-              {paymentStatus === 'PAID' && paymentVerified ? (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-500 bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 px-3 py-2 text-white shadow-sm"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-white" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <p className="font-display text-xs sm:text-sm font-extrabold tracking-wide uppercase">
-                        PAYMENT SUCCESSFUL
-                      </p>
-                      <p className="truncate text-[10px] text-emerald-50">
-                        {paymentMode}
-                        {paymentUtr ? ` · Ref: ${paymentUtr}` : ''}
-                        {paymentDate ? ` · ${paymentDate}` : ''}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-display text-base font-extrabold tabular-nums">
-                    ₹{(paidAmount > 0 ? paidAmount : billingMath.netPayable).toFixed(2)}
-                  </span>
-                </div>
-              ) : isCashPaymentMode ? (
+              {paymentStatus === 'PAID' && paymentVerified ? null : isCashPaymentMode ? (
                 /* Cash at Counter: Instant Cash PAID Confirmation (No UPI QR shown) */
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2">
                   <div className="min-w-0">
@@ -3311,17 +3323,6 @@ export function OnlineBillingPaymentsSection({
                       </div>
                     </div>
 
-                    {paymentStatus === 'PAID' && paymentVerified && (
-                      <div className="mt-2 rounded-lg border-2 border-emerald-500 bg-emerald-600 px-2.5 py-1.5 text-center text-white">
-                        <p className="text-xs font-extrabold tracking-wide">
-                          ✓ PAYMENT SUCCESSFUL
-                        </p>
-                        {paymentUtr && (
-                          <p className="font-mono text-[10px] text-emerald-50">Ref: {paymentUtr}</p>
-                        )}
-                      </div>
-                    )}
-
                     <table className="mt-2 w-full border-collapse text-[11px]">
                       <thead>
                         <tr className="border-b border-dashed border-slate-400 text-left text-slate-600">
@@ -3405,7 +3406,7 @@ export function OnlineBillingPaymentsSection({
                         Thank you for choosing AM
                       </p>
                       <p className="text-[10px] text-slate-500">
-                        Instagram: {BUSINESS_INFO.instagramHandle}
+                        Email : {BUSINESS_INFO.email}
                       </p>
                     </div>
                   </div>
@@ -3430,7 +3431,7 @@ export function OnlineBillingPaymentsSection({
                             </p>
                             <p className="text-[10px] font-semibold tabular-nums text-slate-700">
                               Ph: {BUSINESS_INFO.phones[0].display} / {BUSINESS_INFO.phones[1].display}{' '}
-                              · <span className="text-blue-800">{BUSINESS_INFO.instagramHandle}</span>
+                              · <span className="text-blue-800">Email : {BUSINESS_INFO.email}</span>
                             </p>
                           </div>
                         </div>
@@ -3460,32 +3461,6 @@ export function OnlineBillingPaymentsSection({
                     </div>
 
                     <div className="p-4 space-y-3">
-                      {/* Large Prominent Green PAYMENT SUCCESSFUL Banner inside Bill */}
-                      {paymentStatus === 'PAID' && paymentVerified && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-500 bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 px-3.5 py-2.5 text-white shadow-xs">
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="h-5 w-5 shrink-0 text-white" aria-hidden="true" />
-                            <div>
-                              <p className="font-display text-sm font-extrabold tracking-wide">
-                                PAYMENT SUCCESSFUL
-                              </p>
-                              <p className="text-[10px] text-emerald-50">
-                                {[
-                                  paymentUtr ? `Ref: ${paymentUtr}` : '',
-                                  paymentTransactionId ? `Txn: ${paymentTransactionId}` : '',
-                                  paymentDate ? `${paymentDate}` : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ') || 'Payment verified and permanently recorded.'}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="font-display text-base font-extrabold tabular-nums">
-                            ₹{(paidAmount > 0 ? paidAmount : billingMath.netPayable).toFixed(2)}
-                          </span>
-                        </div>
-                      )}
-
                       {/* Customer & Payment Info Strip */}
                       <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
                         <div>
@@ -3652,8 +3627,8 @@ export function OnlineBillingPaymentsSection({
                               Punalvasal, Thanjavur · Mon–Sat 9:00 AM – 8:30 PM
                             </p>
                             <p className="mt-0.5 text-[10px] font-medium text-slate-700 tabular-nums">
-                              Support: {BUSINESS_INFO.phones[0].display} ·{' '}
-                              {BUSINESS_INFO.instagramHandle}
+                              Support: {BUSINESS_INFO.phones[0].display} · Email :{' '}
+                              {BUSINESS_INFO.email}
                             </p>
                           </div>
                         </div>
@@ -4609,31 +4584,6 @@ export function OnlineBillingPaymentsSection({
                 </div>
               </div>
 
-              {normalizePaymentStatus(viewingBill.paymentStatus) === 'PAID' &&
-                viewingBill.paymentVerified && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-500 bg-emerald-50 px-3.5 py-2.5 text-emerald-950">
-                    <div>
-                      <p className="font-display text-xs font-extrabold text-emerald-800">
-                        ✓ PAYMENT SUCCESSFUL — VERIFIED
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-emerald-900">
-                        {[
-                          viewingBill.paymentUtr ? `UTR: ${viewingBill.paymentUtr}` : '',
-                          viewingBill.paymentTransactionId
-                            ? `Txn: ${viewingBill.paymentTransactionId}`
-                            : '',
-                          viewingBill.paymentDate ? `Date: ${viewingBill.paymentDate}` : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    </div>
-                    <span className="font-display text-sm font-extrabold tabular-nums text-emerald-800">
-                      ₹{(viewingBill.paidAmount ?? viewingBill.netPayable).toFixed(2)}
-                    </span>
-                  </div>
-                )}
-
               <div className="overflow-x-auto rounded-2xl border border-slate-200">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -4716,6 +4666,19 @@ export function OnlineBillingPaymentsSection({
                 </div>
               )}
 
+              {viewingBill.pdfFileName && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] text-blue-950">
+                  <div>
+                    <span className="font-bold">Stored PDF Reference: </span>
+                    <span className="font-mono">{viewingBill.pdfFileName}</span>
+                  </div>
+                  <div className="text-blue-800">
+                    {viewingBill.pdfPaperSize ? `${viewingBill.pdfPaperSize}` : ''}
+                    {viewingBill.pdfGeneratedAt ? ` · ${viewingBill.pdfGeneratedAt}` : ''}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3">
                 <button
                   type="button"
@@ -4756,6 +4719,9 @@ export function OnlineBillingPaymentsSection({
         onTriggerBrowserPrint={handlePrintBill}
         onDownloadHtml={handleDownloadPrintableBill}
         printBlockedNotice={printBlockedNotice}
+        onPdfGenerated={(meta) => {
+          void persistPdfReferenceIfSaved(meta);
+        }}
         onClose={() => setPrintModalOpen(false)}
       />
     </section>

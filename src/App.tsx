@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Cloud } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminDataProtectionSection } from './components/AdminDataProtectionSection';
 import { AdminServiceManagementSection } from './components/AdminServiceManagementSection';
+import { AdminSettingsSection } from './components/AdminSettingsSection';
 import { AdminStaffPayrollSection } from './components/AdminStaffPayrollSection';
 import { ContactSection } from './components/ContactSection';
 import { CustomerPortalSection } from './components/CustomerPortalSection';
@@ -44,6 +45,7 @@ const WORKSPACE_HASH_MAP: Record<string, WorkspaceTabId> = {
   '#staff-payroll': 'staff-payroll',
   '#stocks': 'stocks',
   '#nalavariyam-register': 'nalavariyam-register',
+  '#admin-settings': 'admin-settings',
   '#data-protection': 'data-protection',
 };
 
@@ -53,11 +55,14 @@ function AppContent() {
     isAdmin,
     isStaff,
     isShopOwner,
+    isFirebaseShopOwner,
     isPasswordShopOwner,
     isCustomer,
     shopStaffFullName,
     shopAdminUsername,
     user,
+    signingIn,
+    connectCloudOwnerSync,
     loginWelcome,
     dismissLoginWelcome,
   } = useShopAuth();
@@ -71,14 +76,7 @@ function AppContent() {
     ALL_BILLABLE_SERVICES[0].items[0]
   );
 
-  const [billItems, setBillItems] = useState<BillLineItem[]>([
-    {
-      id: 'initial-1',
-      name: 'TNEB Electricity Bill Payment',
-      qty: 1,
-      rate: '',
-    },
-  ]);
+  const [billItems, setBillItems] = useState<BillLineItem[]>([]);
 
   const isAdminSessionActive = (authReady || isPasswordShopOwner) && isAdmin;
   const isStaffSessionActive =
@@ -94,6 +92,7 @@ function AppContent() {
         prev === 'staff-payroll' ||
         prev === 'stocks' ||
         prev === 'nalavariyam-register' ||
+        prev === 'admin-settings' ||
         prev === 'data-protection'
           ? prev
           : 'billing'
@@ -141,6 +140,7 @@ function AppContent() {
           mapped === 'stocks' ||
           mapped === 'staff-payroll' ||
           mapped === 'nalavariyam-register' ||
+          mapped === 'admin-settings' ||
           mapped === 'data-protection')
       ) {
         return;
@@ -372,9 +372,11 @@ function AppContent() {
             ? '#stocks'
             : workspaceTab === 'nalavariyam-register'
               ? '#nalavariyam-register'
-              : workspaceTab === 'data-protection'
-                ? '#data-protection'
-                : '#billing';
+              : workspaceTab === 'admin-settings'
+                ? '#admin-settings'
+                : workspaceTab === 'data-protection'
+                  ? '#data-protection'
+                  : '#billing';
 
   const activeStaffHref =
     workspaceTab === 'staff-payslips' ? '#staff-payslips' : '#staff-workspace';
@@ -426,6 +428,30 @@ function AppContent() {
               isStaff={false}
               displayName={workspaceDisplayName}
             />
+            {!isFirebaseShopOwner && (
+              <div
+                role="status"
+                className="border-b border-indigo-200 bg-gradient-to-r from-indigo-50 via-blue-50 to-cyan-50 px-4 py-2.5 text-xs text-slate-900 print:hidden"
+              >
+                <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 sm:px-2 lg:px-4">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Cloud className="h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
+                    <span>
+                      <strong>Firebase Cloud Database Sign-In Required:</strong> Connect your verified Shop Owner account so every Admin Portal save writes permanently to Firestore.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void connectCloudOwnerSync()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{signingIn ? 'Connecting...' : 'Connect Firebase Cloud'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
             {backupAlertMessage && workspaceTab !== 'data-protection' && (
               <div
                 role="alert"
@@ -495,6 +521,16 @@ function AppContent() {
             </div>
             <div className={workspaceTab === 'nalavariyam-register' ? 'block' : 'hidden'}>
               <NalavariyamTrackerSection />
+            </div>
+            <div className={workspaceTab === 'admin-settings' ? 'block' : 'hidden'}>
+              <AdminSettingsSection
+                onOpenPasswordManager={() => {
+                  handleWorkspaceTabChange('staff-payroll');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('am-open-admin-change-password'));
+                  }, 60);
+                }}
+              />
             </div>
             <div className={workspaceTab === 'data-protection' ? 'block' : 'hidden'}>
               <AdminDataProtectionSection onBackupAlertChange={setBackupAlertMessage} />
