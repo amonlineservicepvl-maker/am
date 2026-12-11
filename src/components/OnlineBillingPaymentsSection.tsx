@@ -443,6 +443,7 @@ export function OnlineBillingPaymentsSection({
   const [upiVerifyNotice, setUpiVerifyNotice] = useState<string | null>(null);
   const [upiVerifyError, setUpiVerifyError] = useState<string | null>(null);
   const confirmingGatewaySyncRef = useRef(false);
+  const lastSyncedBillFingerprintRef = useRef<string | null>(null);
 
   const [discountAmount, setDiscountAmount] = useState('');
   const [gstRateInput, setGstRateInput] = useState('0');
@@ -1066,6 +1067,18 @@ export function OnlineBillingPaymentsSection({
       saveVaultSectionPatch({ bills: nextBills });
       setBillNumber(assignedBillNo);
       setEditingBillNo(assignedBillNo);
+      lastSyncedBillFingerprintRef.current = JSON.stringify({
+        n: finalName,
+        p: hasValidPhone ? normalizedCustomerPhone : '',
+        m: paymentMode,
+        s: effectiveStatus,
+        pa: billPayload.paidAmount ?? 0,
+        d: discountAmount.trim(),
+        g: gstRateInput.trim(),
+        r: redeemCreditsInput.trim(),
+        nt: billNotes.trim(),
+        i: billItems.map((x) => [x.name.trim(), x.qty, x.rate.trim()]),
+      });
 
       // 4. Show success feedback ONLY after Firestore has confirmed the write
       const smsBody = hasValidPhone ? buildSmsMessageText() : null;
@@ -1458,7 +1471,7 @@ export function OnlineBillingPaymentsSection({
     setGstRateInput(saved.gstRate && saved.gstRate > 0 ? String(saved.gstRate) : '0');
     setRedeemCreditsInput(saved.redeemCreditsInput);
     setBillNotes(saved.notes);
-    setBillItems(
+    const loadedItems =
       saved.items.length > 0
         ? saved.items.map((item) => ({ ...item }))
         : [
@@ -1468,8 +1481,23 @@ export function OnlineBillingPaymentsSection({
               qty: 1,
               rate: saved.netPayable > 0 ? String(saved.netPayable) : '',
             },
-          ]
-    );
+          ];
+    const loadedGstStr = saved.gstRate && saved.gstRate > 0 ? String(saved.gstRate) : '0';
+    const loadedStatus = normalizePaymentStatus(saved.paymentStatus);
+    const loadedPhoneClean = saved.customerPhone.replace(/\D/g, '').slice(-10);
+    lastSyncedBillFingerprintRef.current = JSON.stringify({
+      n: (saved.customerName || '').trim() || 'Walk-in Customer',
+      p: loadedPhoneClean,
+      m: saved.paymentMode,
+      s: loadedStatus,
+      pa: saved.paidAmount ?? 0,
+      d: (saved.discountAmount ?? '').trim(),
+      g: loadedGstStr.trim(),
+      r: (saved.redeemCreditsInput ?? '').trim(),
+      nt: (saved.notes ?? '').trim(),
+      i: loadedItems.map((x) => [x.name.trim(), x.qty, x.rate.trim()]),
+    });
+    setBillItems(loadedItems);
     setBillError(null);
     setDuplicateConflictBillNo(null);
     setSavedFeedback(null);
@@ -1674,6 +1702,7 @@ export function OnlineBillingPaymentsSection({
   };
 
   const handleStartNewBill = () => {
+    lastSyncedBillFingerprintRef.current = null;
     setEditingBillNo(null);
     setBillNumber(getNextLocalSequentialBillNo(recentBills));
     setBillDateTime(getFormattedNow());
@@ -1712,6 +1741,7 @@ export function OnlineBillingPaymentsSection({
     serviceName: string;
     notes: string;
   }) => {
+    lastSyncedBillFingerprintRef.current = null;
     setEditingBillNo(null);
     setBillNumber(getNextLocalSequentialBillNo(recentBills));
     setBillDateTime(getFormattedNow());
@@ -1799,6 +1829,73 @@ export function OnlineBillingPaymentsSection({
     ]
   );
 
+  const currentBillSyncFingerprint = useMemo(() => {
+    const effectiveStatus: BillPaymentStatus =
+      paymentMode.includes('UPI') && paymentStatus === 'PAID' && !paymentVerified
+        ? 'PENDING'
+        : normalizePaymentStatus(paymentStatus);
+    const effectivePaidAmt =
+      effectiveStatus === 'PAID'
+        ? paidAmount > 0
+          ? paidAmount
+          : billingMath.netPayable
+        : effectiveStatus === 'PARTIALLY PAID'
+          ? paidAmount
+          : 0;
+    return JSON.stringify({
+      n: customerName.trim() || 'Walk-in Customer',
+      p: /^[6-9]\d{9}$/.test(normalizedCustomerPhone) ? normalizedCustomerPhone : '',
+      m: paymentMode,
+      s: effectiveStatus,
+      pa: effectivePaidAmt,
+      d: discountAmount.trim(),
+      g: gstRateInput.trim(),
+      r: redeemCreditsInput.trim(),
+      nt: billNotes.trim(),
+      i: billItems.map((x) => [x.name.trim(), x.qty, x.rate.trim()]),
+    });
+  }, [
+    billItems,
+    billNotes,
+    billingMath.netPayable,
+    customerName,
+    discountAmount,
+    gstRateInput,
+    normalizedCustomerPhone,
+    paidAmount,
+    paymentMode,
+    paymentStatus,
+    paymentVerified,
+    redeemCreditsInput,
+  ]);
+
+  // Automatically sync bill changes to Firebase Cloud after 2s idle (no manual Sync click needed)
+  useEffect(() => {
+    if (!isFirebaseShopOwner) return;
+    if (isSavingBill || savingBillLockRef.current) return;
+    if (billItems.length === 0 || !billingMath.hasPricedItem) return;
+    if (billItems.some((item) => !item.name.trim())) return;
+    const rawPhoneDigits = customerPhone.replace(/\D/g, '');
+    if (rawPhoneDigits.length > 0 && !/^[6-9]\d{9}$/.test(normalizedCustomerPhone)) return;
+    if (currentBillSyncFingerprint === lastSyncedBillFingerprintRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      if (savingBillLockRef.current) return;
+      void persistBill(false);
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isFirebaseShopOwner,
+    isSavingBill,
+    billItems,
+    billingMath.hasPricedItem,
+    customerPhone,
+    normalizedCustomerPhone,
+    currentBillSyncFingerprint,
+  ]);
+
   useEffect(() => {
     return () => {
       removeDynamicPrintPageStyle();
@@ -1807,31 +1904,51 @@ export function OnlineBillingPaymentsSection({
 
   const handleDownloadPrintableBill = () => {
     if (!validateBeforeSave(false)) return;
-    const html = buildPrintableBillHtmlDocument(
-      billPrintPayload,
-      paperSize,
-      printOrientation
-    );
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Invoice-${sanitizeBillDocId(billNumber || 'AM')}-${activePaperSpec.shortLabel}.html`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    void (async () => {
+      let effectiveBillNo = billPrintPayload.billNumber;
+      if (
+        isFirebaseShopOwner &&
+        !savingBillLockRef.current &&
+        currentBillSyncFingerprint !== lastSyncedBillFingerprintRef.current
+      ) {
+        const syncedBillNo = await persistBill(false);
+        if (syncedBillNo) {
+          effectiveBillNo = syncedBillNo;
+        }
+      }
+      const payloadToExport: BillPrintPayload =
+        effectiveBillNo !== billPrintPayload.billNumber
+          ? { ...billPrintPayload, billNumber: effectiveBillNo }
+          : billPrintPayload;
+      const html = buildPrintableBillHtmlDocument(
+        payloadToExport,
+        paperSize,
+        printOrientation
+      );
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Invoice-${sanitizeBillDocId(effectiveBillNo || 'AM')}-${activePaperSpec.shortLabel}.html`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    })();
   };
 
-  const persistPdfReferenceIfSaved = async (meta: {
-    pdfFileName: string;
-    pdfPaperSize: string;
-  }) => {
+  const persistPdfReferenceIfSaved = async (
+    meta: {
+      pdfFileName: string;
+      pdfPaperSize: string;
+    },
+    confirmedBillNo?: string | null
+  ) => {
     if (!isFirebaseShopOwner) return;
-    const targetBillNo = sanitizeBillDocId(editingBillNo || billNumber);
-    const isSavedInCloud = recentBills.some(
-      (b) => sanitizeBillDocId(b.billNo) === targetBillNo
-    );
+    const targetBillNo = sanitizeBillDocId(confirmedBillNo || editingBillNo || billNumber);
+    const isSavedInCloud =
+      Boolean(confirmedBillNo) ||
+      recentBills.some((b) => sanitizeBillDocId(b.billNo) === targetBillNo);
     if (!isSavedInCloud) return;
     try {
       await recordBillPdfReferenceInFirestore(targetBillNo, meta);
@@ -1844,11 +1961,26 @@ export function OnlineBillingPaymentsSection({
     if (!validateBeforeSave(false)) return;
     setDownloadingDirectPdf(true);
     try {
-      const fileName = await downloadBillPdf(billPrintPayload, paperSize, printOrientation);
-      await persistPdfReferenceIfSaved({
-        pdfFileName: fileName,
-        pdfPaperSize: `${activePaperSpec.shortLabel} ${printOrientation}`.slice(0, 24),
-      });
+      let syncedBillNo: string | null = null;
+      if (
+        isFirebaseShopOwner &&
+        !savingBillLockRef.current &&
+        currentBillSyncFingerprint !== lastSyncedBillFingerprintRef.current
+      ) {
+        syncedBillNo = await persistBill(false);
+      }
+      const payloadToExport: BillPrintPayload =
+        syncedBillNo && syncedBillNo !== billPrintPayload.billNumber
+          ? { ...billPrintPayload, billNumber: syncedBillNo }
+          : billPrintPayload;
+      const fileName = await downloadBillPdf(payloadToExport, paperSize, printOrientation);
+      await persistPdfReferenceIfSaved(
+        {
+          pdfFileName: fileName,
+          pdfPaperSize: `${activePaperSpec.shortLabel} ${printOrientation}`.slice(0, 24),
+        },
+        syncedBillNo
+      );
     } catch {
       setBillError(
         'Could not build PDF right now. Try opening Print Bill to export or download HTML.'
@@ -1860,6 +1992,13 @@ export function OnlineBillingPaymentsSection({
 
   const handleOpenPrintModal = () => {
     if (!validateBeforeSave(false)) return;
+    if (
+      isFirebaseShopOwner &&
+      !savingBillLockRef.current &&
+      currentBillSyncFingerprint !== lastSyncedBillFingerprintRef.current
+    ) {
+      void persistBill(false);
+    }
     setPrintBlockedNotice(false);
     setPrintModalOpen(true);
   };
@@ -1876,6 +2015,13 @@ export function OnlineBillingPaymentsSection({
 
   const handlePrintBill = () => {
     if (!validateBeforeSave(false)) return;
+    if (
+      isFirebaseShopOwner &&
+      !savingBillLockRef.current &&
+      currentBillSyncFingerprint !== lastSyncedBillFingerprintRef.current
+    ) {
+      void persistBill(false);
+    }
     setPrintBlockedNotice(false);
     injectDynamicPrintPageStyle(paperSize, printOrientation);
 
@@ -3264,11 +3410,13 @@ export function OnlineBillingPaymentsSection({
                     ? 'thermal-receipt-58 max-w-[260px]'
                     : paperSize === 'thermal-80'
                       ? 'thermal-receipt thermal-receipt-80 max-w-sm'
-                      : paperSize === 'a6'
+                      : paperSize === 'a6' && printOrientation === 'portrait'
                         ? 'max-w-sm'
-                        : paperSize === 'a5'
+                        : paperSize === 'a6' && printOrientation === 'landscape'
                           ? 'max-w-md'
-                          : ''
+                          : paperSize === 'a5' && printOrientation === 'portrait'
+                            ? 'max-w-md'
+                            : ''
                 }`}
               >
                 {/* Top Studio Accent Strip */}
@@ -3405,7 +3553,7 @@ export function OnlineBillingPaymentsSection({
                         referrerPolicy="no-referrer"
                         className="bill-stamp-img h-24 w-24 object-contain mix-blend-multiply print:mix-blend-normal"
                       />
-                      <div className="bill-meta-text mt-1.5 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
+                      <div className="bill-sig-line bill-meta-text mt-1.5 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
                         Authorized Signatory
                       </div>
                       <p className="bill-meta-text mt-1 text-[10px] font-bold text-slate-800">
@@ -3420,15 +3568,15 @@ export function OnlineBillingPaymentsSection({
                   /* Compact Proportional Executive A4 Invoice Layout */
                   <>
                     <div className="bill-sheet-header border-b border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 px-4 py-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex items-center gap-3">
+                      <div className="bill-header-row flex flex-wrap items-start justify-between gap-2">
+                        <div className="bill-brand-block flex min-w-0 items-center gap-3">
                           <img
                             src={STUDIO_LOGO_IMAGE}
                             alt="AM Designs & Online Service Centre Logo"
                             referrerPolicy="no-referrer"
                             className="bill-logo-img h-13 w-13 shrink-0 object-contain bg-transparent"
                           />
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="bill-shop-title font-display text-base font-bold tracking-tight text-slate-950">
                               {BUSINESS_INFO.name}
                             </h3>
@@ -3442,7 +3590,7 @@ export function OnlineBillingPaymentsSection({
                           </div>
                         </div>
 
-                        <div className="text-right">
+                        <div className="bill-invoice-meta-block shrink-0 text-right">
                           <p className="bill-micro-text text-[10px] font-bold tracking-[0.16em] text-blue-700 uppercase">
                             Service Invoice
                           </p>
@@ -3469,24 +3617,24 @@ export function OnlineBillingPaymentsSection({
                     <div className="bill-sheet-body p-4 space-y-3">
                       {/* Customer & Payment Info Strip */}
                       <div className="bill-meta-card grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
-                        <div>
+                        <div className="min-w-0">
                           <p className="bill-micro-text text-[9px] font-bold tracking-wider text-slate-500 uppercase">
                             Billed To
                           </p>
-                          <p className="bill-invoice-no font-display text-xs font-bold text-slate-950">
+                          <p className="bill-invoice-no break-words font-display text-xs font-bold text-slate-950">
                             {customerName.trim() || 'Walk-in Customer'}
                           </p>
                           <p className="bill-meta-text text-[11px] tabular-nums text-slate-600">
                             Mobile: {normalizedCustomerPhone || 'Not provided'}
                           </p>
                         </div>
-                        <div className="text-right">
+                        <div className="min-w-0 text-right">
                           <p className="bill-micro-text text-[9px] font-bold tracking-wider text-slate-500 uppercase">
                             Payment Info
                           </p>
                           <p className="bill-meta-text text-xs font-semibold text-slate-900">{paymentMode}</p>
                           {showBillUpiQr && (
-                            <p className="bill-meta-text font-mono text-[10px] text-slate-600">
+                            <p className="bill-meta-text break-all font-mono text-[10px] text-slate-600">
                               UPI: {STUDIO_UPI_ID}
                             </p>
                           )}
@@ -3603,7 +3751,7 @@ export function OnlineBillingPaymentsSection({
 
                       {/* Footer: Conditional UPI QR + Thank you for choosing AM + Enlarged Official Stamp & Signature */}
                       <div className="bill-footer-section print-avoid-break flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3 text-[11px] text-slate-600">
-                        <div className="flex items-end gap-3">
+                        <div className="bill-footer-left flex min-w-0 items-end gap-3">
                           {showBillUpiQr && (
                             <a
                               href={upiPayHref}
@@ -3625,7 +3773,7 @@ export function OnlineBillingPaymentsSection({
                               </span>
                             </a>
                           )}
-                          <div className="pb-0.5">
+                          <div className="min-w-0 pb-0.5">
                             <p className="bill-meta-text font-display text-xs font-bold text-slate-900">
                               Thank you for choosing AM
                             </p>
@@ -3639,7 +3787,7 @@ export function OnlineBillingPaymentsSection({
                           </div>
                         </div>
 
-                        <div className="flex flex-col items-center text-center min-w-[185px]">
+                        <div className="bill-sig-block flex min-w-[185px] shrink-0 flex-col items-center text-center">
                           <img
                             src={STUDIO_STAMP_IMAGE}
                             alt="AM Design and Online Service Center Punalvasal official stamp"

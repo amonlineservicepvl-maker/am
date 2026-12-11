@@ -240,13 +240,13 @@ export function getEffectivePageDimensions(
 
 const DYNAMIC_STYLE_ELEMENT_ID = 'am-dynamic-bill-page-style';
 
-function getPrintTypographyProfile(
-  sizeId: BillPaperSizeId,
-  orientation: BillPrintOrientation
-): {
+interface PrintTypographyProfile {
   isThermal: boolean;
+  isCompactSheet: boolean;
+  isLandscape: boolean;
   padPx: string;
   headerPadPx: string;
+  bodyGapPx: string;
   h1Px: string;
   billNoPx: string;
   bodyPx: string;
@@ -254,168 +254,419 @@ function getPrintTypographyProfile(
   microPx: string;
   tablePadY: string;
   tablePadX: string;
+  metaPadPx: string;
+  netBoxPadPx: string;
   totalValPx: string;
   logoPx: string;
   qrPx: string;
   stampPx: string;
   sigWidthPx: string;
   minPageHeightCss: string;
-} {
+  colIdxW: string;
+  colQtyW: string;
+  colRateW: string;
+  colAmtW: string;
+}
+
+function getPrintTypographyProfile(
+  sizeId: BillPaperSizeId,
+  orientation: BillPrintOrientation
+): PrintTypographyProfile {
   const isLandscape = orientation === 'landscape';
   switch (sizeId) {
     case 'a3':
-      return {
-        isThermal: false,
-        padPx: '32px',
-        headerPadPx: '26px 32px',
-        h1Px: '32px',
-        billNoPx: '23px',
-        bodyPx: '18.5px',
-        metaPx: '16px',
-        microPx: '14px',
-        tablePadY: '14px',
-        tablePadX: '14px',
-        totalValPx: '34px',
-        logoPx: '98px',
-        qrPx: '132px',
-        stampPx: '168px',
-        sigWidthPx: '260px',
-        minPageHeightCss: isLandscape ? '268mm' : '390mm',
-      };
+      return isLandscape
+        ? {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: true,
+            padPx: '22px 28px',
+            headerPadPx: '18px 28px',
+            bodyGapPx: '14px',
+            h1Px: '28px',
+            billNoPx: '20px',
+            bodyPx: '16px',
+            metaPx: '14px',
+            microPx: '12.5px',
+            tablePadY: '10px',
+            tablePadX: '12px',
+            metaPadPx: '12px 16px',
+            netBoxPadPx: '12px 16px',
+            totalValPx: '28px',
+            logoPx: '78px',
+            qrPx: '102px',
+            stampPx: '124px',
+            sigWidthPx: '220px',
+            minPageHeightCss: '266mm',
+            colIdxW: '5%',
+            colQtyW: '7%',
+            colRateW: '14%',
+            colAmtW: '16%',
+          }
+        : {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: false,
+            padPx: '30px 32px',
+            headerPadPx: '24px 32px',
+            bodyGapPx: '18px',
+            h1Px: '30px',
+            billNoPx: '22px',
+            bodyPx: '17.5px',
+            metaPx: '15px',
+            microPx: '13.5px',
+            tablePadY: '13px',
+            tablePadX: '14px',
+            metaPadPx: '16px 18px',
+            netBoxPadPx: '16px 18px',
+            totalValPx: '32px',
+            logoPx: '94px',
+            qrPx: '126px',
+            stampPx: '156px',
+            sigWidthPx: '250px',
+            minPageHeightCss: '390mm',
+            colIdxW: '6%',
+            colQtyW: '8%',
+            colRateW: '16%',
+            colAmtW: '18%',
+          };
     case 'legal':
-      return {
-        isThermal: false,
-        padPx: '26px',
-        headerPadPx: '22px 26px',
-        h1Px: '24px',
-        billNoPx: '18px',
-        bodyPx: '15px',
-        metaPx: '13.5px',
-        microPx: '12px',
-        tablePadY: '11px',
-        tablePadX: '12px',
-        totalValPx: '26px',
-        logoPx: '76px',
-        qrPx: '108px',
-        stampPx: '140px',
-        sigWidthPx: '220px',
-        minPageHeightCss: isLandscape ? '194mm' : '332mm',
-      };
+      return isLandscape
+        ? {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: true,
+            padPx: '16px 22px',
+            headerPadPx: '14px 22px',
+            bodyGapPx: '10px',
+            h1Px: '22px',
+            billNoPx: '16.5px',
+            bodyPx: '13.5px',
+            metaPx: '12px',
+            microPx: '10.8px',
+            tablePadY: '7.5px',
+            tablePadX: '10px',
+            metaPadPx: '9px 14px',
+            netBoxPadPx: '10px 14px',
+            totalValPx: '22px',
+            logoPx: '58px',
+            qrPx: '76px',
+            stampPx: '92px',
+            sigWidthPx: '185px',
+            minPageHeightCss: '192mm',
+            colIdxW: '5%',
+            colQtyW: '7%',
+            colRateW: '14%',
+            colAmtW: '16%',
+          }
+        : {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: false,
+            padPx: '24px 26px',
+            headerPadPx: '20px 26px',
+            bodyGapPx: '16px',
+            h1Px: '23px',
+            billNoPx: '17.5px',
+            bodyPx: '14.5px',
+            metaPx: '13px',
+            microPx: '11.5px',
+            tablePadY: '11px',
+            tablePadX: '11px',
+            metaPadPx: '14px 16px',
+            netBoxPadPx: '14px 16px',
+            totalValPx: '25px',
+            logoPx: '74px',
+            qrPx: '104px',
+            stampPx: '132px',
+            sigWidthPx: '215px',
+            minPageHeightCss: '332mm',
+            colIdxW: '7%',
+            colQtyW: '9%',
+            colRateW: '17%',
+            colAmtW: '19%',
+          };
     case 'letter':
-      return {
-        isThermal: false,
-        padPx: '24px',
-        headerPadPx: '20px 24px',
-        h1Px: '23.5px',
-        billNoPx: '17.5px',
-        bodyPx: '14.5px',
-        metaPx: '13px',
-        microPx: '11.5px',
-        tablePadY: '10px',
-        tablePadX: '11px',
-        totalValPx: '25px',
-        logoPx: '74px',
-        qrPx: '104px',
-        stampPx: '132px',
-        sigWidthPx: '215px',
-        minPageHeightCss: isLandscape ? '194mm' : '257mm',
-      };
+      return isLandscape
+        ? {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: true,
+            padPx: '16px 22px',
+            headerPadPx: '13px 22px',
+            bodyGapPx: '10px',
+            h1Px: '21px',
+            billNoPx: '16px',
+            bodyPx: '13.5px',
+            metaPx: '12px',
+            microPx: '10.8px',
+            tablePadY: '7.5px',
+            tablePadX: '10px',
+            metaPadPx: '9px 14px',
+            netBoxPadPx: '10px 14px',
+            totalValPx: '22px',
+            logoPx: '58px',
+            qrPx: '76px',
+            stampPx: '92px',
+            sigWidthPx: '185px',
+            minPageHeightCss: '192mm',
+            colIdxW: '6%',
+            colQtyW: '8%',
+            colRateW: '15%',
+            colAmtW: '17%',
+          }
+        : {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: false,
+            padPx: '22px 24px',
+            headerPadPx: '18px 24px',
+            bodyGapPx: '15px',
+            h1Px: '22.5px',
+            billNoPx: '17px',
+            bodyPx: '14px',
+            metaPx: '12.5px',
+            microPx: '11px',
+            tablePadY: '9.5px',
+            tablePadX: '10px',
+            metaPadPx: '12px 15px',
+            netBoxPadPx: '13px 15px',
+            totalValPx: '24px',
+            logoPx: '72px',
+            qrPx: '100px',
+            stampPx: '126px',
+            sigWidthPx: '210px',
+            minPageHeightCss: '256mm',
+            colIdxW: '7%',
+            colQtyW: '9%',
+            colRateW: '17%',
+            colAmtW: '19%',
+          };
     case 'a5':
-      return {
-        isThermal: false,
-        padPx: '18px',
-        headerPadPx: '14px 18px',
-        h1Px: '18.5px',
-        billNoPx: '14.5px',
-        bodyPx: '12.5px',
-        metaPx: '11.5px',
-        microPx: '10.5px',
-        tablePadY: '7.5px',
-        tablePadX: '8px',
-        totalValPx: '20px',
-        logoPx: '58px',
-        qrPx: '82px',
-        stampPx: '104px',
-        sigWidthPx: '175px',
-        minPageHeightCss: isLandscape ? '130mm' : '192mm',
-      };
+      return isLandscape
+        ? {
+            isThermal: false,
+            isCompactSheet: true,
+            isLandscape: true,
+            padPx: '12px 16px',
+            headerPadPx: '10px 16px',
+            bodyGapPx: '8px',
+            h1Px: '17px',
+            billNoPx: '13.5px',
+            bodyPx: '11.5px',
+            metaPx: '10.5px',
+            microPx: '9.5px',
+            tablePadY: '5.5px',
+            tablePadX: '7px',
+            metaPadPx: '7px 10px',
+            netBoxPadPx: '8px 11px',
+            totalValPx: '18px',
+            logoPx: '46px',
+            qrPx: '60px',
+            stampPx: '74px',
+            sigWidthPx: '150px',
+            minPageHeightCss: '131mm',
+            colIdxW: '6%',
+            colQtyW: '8%',
+            colRateW: '16%',
+            colAmtW: '18%',
+          }
+        : {
+            isThermal: false,
+            isCompactSheet: true,
+            isLandscape: false,
+            padPx: '16px 18px',
+            headerPadPx: '13px 18px',
+            bodyGapPx: '11px',
+            h1Px: '17.5px',
+            billNoPx: '14px',
+            bodyPx: '12px',
+            metaPx: '11px',
+            microPx: '9.8px',
+            tablePadY: '7px',
+            tablePadX: '7px',
+            metaPadPx: '10px 12px',
+            netBoxPadPx: '10px 12px',
+            totalValPx: '19px',
+            logoPx: '54px',
+            qrPx: '76px',
+            stampPx: '96px',
+            sigWidthPx: '155px',
+            minPageHeightCss: '192mm',
+            colIdxW: '7%',
+            colQtyW: '9%',
+            colRateW: '18%',
+            colAmtW: '21%',
+          };
     case 'a6':
-      return {
-        isThermal: false,
-        padPx: '12px',
-        headerPadPx: '10px 12px',
-        h1Px: '14.5px',
-        billNoPx: '12px',
-        bodyPx: '10.5px',
-        metaPx: '9.5px',
-        microPx: '8.8px',
-        tablePadY: '5.5px',
-        tablePadX: '6px',
-        totalValPx: '16px',
-        logoPx: '44px',
-        qrPx: '64px',
-        stampPx: '78px',
-        sigWidthPx: '136px',
-        minPageHeightCss: isLandscape ? '94mm' : '136mm',
-      };
+      return isLandscape
+        ? {
+            isThermal: false,
+            isCompactSheet: true,
+            isLandscape: true,
+            padPx: '8px 10px',
+            headerPadPx: '7px 10px',
+            bodyGapPx: '6px',
+            h1Px: '13px',
+            billNoPx: '10.5px',
+            bodyPx: '9.5px',
+            metaPx: '8.8px',
+            microPx: '8px',
+            tablePadY: '4px',
+            tablePadX: '5px',
+            metaPadPx: '5px 8px',
+            netBoxPadPx: '6px 9px',
+            totalValPx: '14px',
+            logoPx: '34px',
+            qrPx: '46px',
+            stampPx: '54px',
+            sigWidthPx: '112px',
+            minPageHeightCss: '94mm',
+            colIdxW: '7%',
+            colQtyW: '9%',
+            colRateW: '18%',
+            colAmtW: '21%',
+          }
+        : {
+            isThermal: false,
+            isCompactSheet: true,
+            isLandscape: false,
+            padPx: '10px 11px',
+            headerPadPx: '9px 11px',
+            bodyGapPx: '8px',
+            h1Px: '13.5px',
+            billNoPx: '11px',
+            bodyPx: '10px',
+            metaPx: '9px',
+            microPx: '8.2px',
+            tablePadY: '5px',
+            tablePadX: '5px',
+            metaPadPx: '7px 9px',
+            netBoxPadPx: '7px 10px',
+            totalValPx: '15px',
+            logoPx: '40px',
+            qrPx: '54px',
+            stampPx: '66px',
+            sigWidthPx: '116px',
+            minPageHeightCss: '136mm',
+            colIdxW: '8%',
+            colQtyW: '10%',
+            colRateW: '20%',
+            colAmtW: '23%',
+          };
     case 'thermal-80':
       return {
         isThermal: true,
-        padPx: '10px',
-        headerPadPx: '10px',
-        h1Px: '16px',
-        billNoPx: '13.5px',
-        bodyPx: '12.5px',
-        metaPx: '11.5px',
-        microPx: '10.5px',
-        tablePadY: '6px',
-        tablePadX: '4px',
-        totalValPx: '18px',
-        logoPx: '56px',
-        qrPx: '92px',
-        stampPx: '108px',
-        sigWidthPx: '160px',
+        isCompactSheet: true,
+        isLandscape: false,
+        padPx: '9px',
+        headerPadPx: '9px',
+        bodyGapPx: '8px',
+        h1Px: '15.5px',
+        billNoPx: '13px',
+        bodyPx: '12px',
+        metaPx: '11px',
+        microPx: '10px',
+        tablePadY: '5.5px',
+        tablePadX: '3px',
+        metaPadPx: '6px 0',
+        netBoxPadPx: '8px 6px',
+        totalValPx: '17px',
+        logoPx: '52px',
+        qrPx: '86px',
+        stampPx: '98px',
+        sigWidthPx: '150px',
         minPageHeightCss: 'auto',
+        colIdxW: '0%',
+        colQtyW: '14%',
+        colRateW: '0%',
+        colAmtW: '32%',
       };
     case 'thermal-58':
       return {
         isThermal: true,
-        padPx: '7px',
-        headerPadPx: '7px',
-        h1Px: '13.5px',
-        billNoPx: '11.5px',
-        bodyPx: '10.8px',
-        metaPx: '10px',
-        microPx: '9.2px',
-        tablePadY: '4.5px',
-        tablePadX: '3px',
-        totalValPx: '15px',
-        logoPx: '46px',
-        qrPx: '76px',
-        stampPx: '88px',
-        sigWidthPx: '135px',
+        isCompactSheet: true,
+        isLandscape: false,
+        padPx: '6px',
+        headerPadPx: '6px',
+        bodyGapPx: '6px',
+        h1Px: '13px',
+        billNoPx: '11px',
+        bodyPx: '10.4px',
+        metaPx: '9.5px',
+        microPx: '8.8px',
+        tablePadY: '4px',
+        tablePadX: '2px',
+        metaPadPx: '5px 0',
+        netBoxPadPx: '6px 4px',
+        totalValPx: '14.5px',
+        logoPx: '42px',
+        qrPx: '70px',
+        stampPx: '80px',
+        sigWidthPx: '124px',
         minPageHeightCss: 'auto',
+        colIdxW: '0%',
+        colQtyW: '15%',
+        colRateW: '0%',
+        colAmtW: '37%',
       };
     case 'a4':
     default:
-      return {
-        isThermal: false,
-        padPx: '24px',
-        headerPadPx: '20px 24px',
-        h1Px: '23.5px',
-        billNoPx: '17.5px',
-        bodyPx: '14.5px',
-        metaPx: '13px',
-        microPx: '11.5px',
-        tablePadY: '10px',
-        tablePadX: '11px',
-        totalValPx: '25px',
-        logoPx: '74px',
-        qrPx: '106px',
-        stampPx: '136px',
-        sigWidthPx: '215px',
-        minPageHeightCss: isLandscape ? '188mm' : '274mm',
-      };
+      return isLandscape
+        ? {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: true,
+            padPx: '16px 22px',
+            headerPadPx: '13px 22px',
+            bodyGapPx: '10px',
+            h1Px: '21px',
+            billNoPx: '16px',
+            bodyPx: '13.5px',
+            metaPx: '12px',
+            microPx: '10.8px',
+            tablePadY: '7.5px',
+            tablePadX: '10px',
+            metaPadPx: '9px 14px',
+            netBoxPadPx: '10px 14px',
+            totalValPx: '22px',
+            logoPx: '58px',
+            qrPx: '76px',
+            stampPx: '92px',
+            sigWidthPx: '185px',
+            minPageHeightCss: '188mm',
+            colIdxW: '6%',
+            colQtyW: '8%',
+            colRateW: '15%',
+            colAmtW: '17%',
+          }
+        : {
+            isThermal: false,
+            isCompactSheet: false,
+            isLandscape: false,
+            padPx: '22px 24px',
+            headerPadPx: '18px 24px',
+            bodyGapPx: '15px',
+            h1Px: '22.5px',
+            billNoPx: '17px',
+            bodyPx: '14px',
+            metaPx: '12.5px',
+            microPx: '11px',
+            tablePadY: '9.5px',
+            tablePadX: '10px',
+            metaPadPx: '13px 15px',
+            netBoxPadPx: '13px 16px',
+            totalValPx: '24px',
+            logoPx: '72px',
+            qrPx: '100px',
+            stampPx: '128px',
+            sigWidthPx: '205px',
+            minPageHeightCss: '274mm',
+            colIdxW: '7%',
+            colQtyW: '9%',
+            colRateW: '17%',
+            colAmtW: '19%',
+          };
   }
 }
 
@@ -442,22 +693,31 @@ export function injectDynamicPrintPageStyle(
   const sheetLayoutCss = p.isThermal
     ? `
     #printable-bill-sheet {
+      display: block !important;
       width: ${spec.id === 'thermal-58' ? '53mm' : '74mm'} !important;
       max-width: ${spec.id === 'thermal-58' ? '53mm' : '74mm'} !important;
+      margin: 0 auto !important;
       font-size: ${p.bodyPx} !important;
-      line-height: 1.4 !important;
+      line-height: 1.38 !important;
     }
     #printable-bill-sheet .bill-thermal-body { padding: ${p.padPx} !important; }
     #printable-bill-sheet .bill-logo-img { width: ${p.logoPx} !important; height: ${p.logoPx} !important; }
     #printable-bill-sheet .bill-shop-title { font-size: ${p.h1Px} !important; line-height: 1.2 !important; }
-    #printable-bill-sheet .bill-meta-text { font-size: ${p.metaPx} !important; }
+    #printable-bill-sheet .bill-meta-text { font-size: ${p.metaPx} !important; line-height: 1.35 !important; }
     #printable-bill-sheet .bill-micro-text { font-size: ${p.microPx} !important; }
-    #printable-bill-sheet .bill-items-table { font-size: ${p.bodyPx} !important; }
+    #printable-bill-sheet .bill-items-table { width: 100% !important; table-layout: fixed !important; font-size: ${p.bodyPx} !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(1),
+    #printable-bill-sheet .bill-items-table td:nth-child(1) { width: auto !important; text-align: left !important; word-break: break-word !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(2),
+    #printable-bill-sheet .bill-items-table td:nth-child(2) { width: ${p.colQtyW} !important; text-align: center !important; white-space: nowrap !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(3),
+    #printable-bill-sheet .bill-items-table td:nth-child(3) { width: ${p.colAmtW} !important; text-align: right !important; white-space: nowrap !important; }
     #printable-bill-sheet .bill-items-table th,
-    #printable-bill-sheet .bill-items-table td { padding: ${p.tablePadY} ${p.tablePadX} !important; }
-    #printable-bill-sheet .bill-net-total-val { font-size: ${p.totalValPx} !important; }
+    #printable-bill-sheet .bill-items-table td { padding: ${p.tablePadY} ${p.tablePadX} !important; vertical-align: top !important; }
+    #printable-bill-sheet .bill-net-total-val { font-size: ${p.totalValPx} !important; white-space: nowrap !important; }
     #printable-bill-sheet .bill-qr-img { width: ${p.qrPx} !important; height: ${p.qrPx} !important; }
     #printable-bill-sheet .bill-stamp-img { width: ${p.stampPx} !important; height: ${p.stampPx} !important; }
+    #printable-bill-sheet .bill-sig-line { width: ${p.sigWidthPx} !important; }
     `
     : `
     #printable-bill-sheet {
@@ -467,31 +727,105 @@ export function injectDynamicPrintPageStyle(
       display: flex !important;
       flex-direction: column !important;
       font-size: ${p.bodyPx} !important;
-      line-height: 1.45 !important;
+      line-height: 1.4 !important;
     }
     #printable-bill-sheet .bill-sheet-header { padding: ${p.headerPadPx} !important; }
+    #printable-bill-sheet .bill-header-row {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      align-items: flex-start !important;
+      justify-content: space-between !important;
+      gap: ${p.isCompactSheet ? '10px' : '16px'} !important;
+    }
+    #printable-bill-sheet .bill-brand-block {
+      display: flex !important;
+      align-items: center !important;
+      gap: ${p.isCompactSheet ? '8px' : '14px'} !important;
+      min-width: 0 !important;
+      flex: 1 1 auto !important;
+    }
+    #printable-bill-sheet .bill-invoice-meta-block {
+      flex-shrink: 0 !important;
+      text-align: right !important;
+      white-space: nowrap !important;
+    }
     #printable-bill-sheet .bill-sheet-body {
       padding: ${p.padPx} !important;
       display: flex !important;
       flex-direction: column !important;
       flex: 1 1 auto !important;
-      gap: 16px !important;
+      gap: ${p.bodyGapPx} !important;
+    }
+    #printable-bill-sheet .bill-sheet-body > * {
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
     }
     #printable-bill-sheet .bill-logo-img { width: ${p.logoPx} !important; height: ${p.logoPx} !important; }
     #printable-bill-sheet .bill-shop-title { font-size: ${p.h1Px} !important; line-height: 1.18 !important; }
-    #printable-bill-sheet .bill-invoice-no { font-size: ${p.billNoPx} !important; }
-    #printable-bill-sheet .bill-meta-card { padding: 14px 16px !important; font-size: ${p.bodyPx} !important; }
-    #printable-bill-sheet .bill-meta-text { font-size: ${p.metaPx} !important; }
-    #printable-bill-sheet .bill-micro-text { font-size: ${p.microPx} !important; }
-    #printable-bill-sheet .bill-items-table { font-size: ${p.bodyPx} !important; }
+    #printable-bill-sheet .bill-invoice-no { font-size: ${p.billNoPx} !important; line-height: 1.25 !important; }
+    #printable-bill-sheet .bill-meta-card {
+      display: grid !important;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+      align-items: start !important;
+      gap: ${p.isCompactSheet ? '8px' : '16px'} !important;
+      padding: ${p.metaPadPx} !important;
+      font-size: ${p.bodyPx} !important;
+    }
+    #printable-bill-sheet .bill-meta-text { font-size: ${p.metaPx} !important; line-height: 1.38 !important; }
+    #printable-bill-sheet .bill-micro-text { font-size: ${p.microPx} !important; line-height: 1.3 !important; }
+    #printable-bill-sheet .bill-items-table {
+      width: 100% !important;
+      table-layout: fixed !important;
+      font-size: ${p.bodyPx} !important;
+    }
+    #printable-bill-sheet .bill-items-table th:nth-child(1),
+    #printable-bill-sheet .bill-items-table td:nth-child(1) { width: ${p.colIdxW} !important; text-align: left !important; white-space: nowrap !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(2),
+    #printable-bill-sheet .bill-items-table td:nth-child(2) { width: auto !important; text-align: left !important; word-break: break-word !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(3),
+    #printable-bill-sheet .bill-items-table td:nth-child(3) { width: ${p.colQtyW} !important; text-align: center !important; white-space: nowrap !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(4),
+    #printable-bill-sheet .bill-items-table td:nth-child(4) { width: ${p.colRateW} !important; text-align: right !important; white-space: nowrap !important; }
+    #printable-bill-sheet .bill-items-table th:nth-child(5),
+    #printable-bill-sheet .bill-items-table td:nth-child(5) { width: ${p.colAmtW} !important; text-align: right !important; white-space: nowrap !important; }
     #printable-bill-sheet .bill-items-table th { padding: ${p.tablePadY} ${p.tablePadX} !important; font-size: ${p.metaPx} !important; }
-    #printable-bill-sheet .bill-items-table td { padding: ${p.tablePadY} ${p.tablePadX} !important; font-size: ${p.bodyPx} !important; }
-    #printable-bill-sheet .bill-summary-section { margin-top: auto !important; padding-top: 10px !important; }
-    #printable-bill-sheet .bill-net-box { padding: 14px 16px !important; }
-    #printable-bill-sheet .bill-net-total-val { font-size: ${p.totalValPx} !important; }
-    #printable-bill-sheet .bill-footer-section { padding-top: 16px !important; font-size: ${p.metaPx} !important; }
+    #printable-bill-sheet .bill-items-table td { padding: ${p.tablePadY} ${p.tablePadX} !important; font-size: ${p.bodyPx} !important; vertical-align: middle !important; }
+    #printable-bill-sheet .bill-summary-section {
+      margin-top: auto !important;
+      padding-top: ${p.isCompactSheet ? '6px' : '12px'} !important;
+      display: grid !important;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+      align-items: end !important;
+      gap: ${p.isCompactSheet ? '10px' : '16px'} !important;
+    }
+    #printable-bill-sheet .bill-summary-section > div {
+      grid-column: span 1 / span 1 !important;
+    }
+    #printable-bill-sheet .bill-net-box { padding: ${p.netBoxPadPx} !important; }
+    #printable-bill-sheet .bill-net-total-val { font-size: ${p.totalValPx} !important; white-space: nowrap !important; }
+    #printable-bill-sheet .bill-footer-section {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      align-items: flex-end !important;
+      justify-content: space-between !important;
+      gap: ${p.isCompactSheet ? '10px' : '16px'} !important;
+      padding-top: ${p.isCompactSheet ? '8px' : '14px'} !important;
+      font-size: ${p.metaPx} !important;
+    }
+    #printable-bill-sheet .bill-footer-left {
+      display: flex !important;
+      align-items: flex-end !important;
+      gap: ${p.isCompactSheet ? '8px' : '14px'} !important;
+      min-width: 0 !important;
+      flex: 1 1 auto !important;
+    }
+    #printable-bill-sheet .bill-sig-block {
+      flex-shrink: 0 !important;
+      min-width: ${p.sigWidthPx} !important;
+      text-align: center !important;
+    }
     #printable-bill-sheet .bill-qr-img { width: ${p.qrPx} !important; height: ${p.qrPx} !important; }
-    #printable-bill-sheet .bill-stamp-img { width: ${p.stampPx} !important; height: ${p.stampPx} !important; }
+    #printable-bill-sheet .bill-stamp-img { width: ${p.stampPx} !important; height: ${p.stampPx} !important; margin-bottom: ${p.isCompactSheet ? '3px' : '6px'} !important; }
     #printable-bill-sheet .bill-sig-line { width: ${p.sigWidthPx} !important; }
     `;
 
@@ -587,263 +921,306 @@ async function generateThermalPdf(
   const normalizedStatus = normalizePdfPaymentStatus(payload.paymentStatus);
   const isVerifiedPaid = normalizedStatus === 'PAID' && Boolean(payload.paymentVerified);
 
-  const baseFont = isMini58 ? 8.6 : 10.2;
-  const smallFont = isMini58 ? 7.6 : 9.0;
-  const titleFont = isMini58 ? 11.0 : 13.0;
-  const lineH = isMini58 ? 4.0 : 4.8;
+  const baseFont = isMini58 ? 8.5 : 10.0;
+  const smallFont = isMini58 ? 7.5 : 8.8;
+  const titleFont = isMini58 ? 10.8 : 12.8;
+  const lineH = isMini58 ? 3.8 : 4.6;
 
-  // Measure required roll height cleanly using a temporary scratch jsPDF instance
-  const measureDoc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: [pageWidth, 280],
-  });
-  measureDoc.setFontSize(baseFont);
+  // Balanced 3-column thermal grid so Qty & Amount never collide or drift apart
+  const amtColW = isMini58 ? 19.5 : 24.0;
+  const qtyColW = isMini58 ? 7.5 : 9.5;
+  const itemColW = Math.max(20, contentWidth - amtColW - qtyColW - 2.0);
+  const qtyCenterX = margin + itemColW + 1.0 + qtyColW / 2;
 
-  const itemColW = contentWidth * 0.54;
-  const measuredItems = payload.items.map((item) => {
-    const wrapped = measureDoc.splitTextToSize(item.name || 'Service', itemColW) as string[];
-    return { item, wrapped };
-  });
+  // Render helper used twice: pass 1 measures exact roll height, pass 2 writes final exact-length roll
+  const renderThermalContent = (doc: jsPDF): number => {
+    let y = margin;
 
-  const itemsTotalHeight = measuredItems.reduce(
-    (sum, entry) => sum + Math.max(lineH + 2.0, entry.wrapped.length * lineH + 2.5),
-    0
-  );
+    // Top studio accent bar
+    doc.setFillColor(29, 78, 216);
+    doc.rect(margin, y, contentWidth, 1.6, 'F');
+    y += 3.8;
 
-  const logoBlockH = logoDataUrl ? (isMini58 ? 17 : 22) : 0;
-  const qrBlockH = payload.showQr && qrDataUrl && !isVerifiedPaid ? (isMini58 ? 29 : 35) : 0;
-  const stampBlockH = stampDataUrl ? (isMini58 ? 40 : 50) : 16;
-  const notesLines = payload.notes.trim()
-    ? (measureDoc.splitTextToSize(`Ref: ${payload.notes.trim()}`, contentWidth) as string[]).length
-    : 0;
-
-  const calculatedHeight = Math.max(
-    145,
-    margin * 2 +
-      logoBlockH +
-      32 + // shop header
-      34 + // invoice & customer meta
-      12 + // table header
-      Math.max(14, itemsTotalHeight) +
-      30 + // totals box
-      notesLines * lineH +
-      qrBlockH +
-      stampBlockH +
-      24 // footer
-  );
-
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: [pageWidth, calculatedHeight],
-    compress: true,
-  });
-
-  let y = margin;
-
-  // Top dark accent bar
-  doc.setFillColor(29, 78, 216);
-  doc.rect(margin, y, contentWidth, 1.8, 'F');
-  y += 4;
-
-  // Prominent transparent AM Logo centered
-  if (logoDataUrl) {
-    const logoSize = isMini58 ? 14.5 : 18.5;
-    doc.addImage(logoDataUrl, 'PNG', (pageWidth - logoSize) / 2, y, logoSize, logoSize);
-    y += logoSize + 3;
-  } else {
-    y += 1.5;
-  }
-
-  // Shop header (Centered)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(titleFont);
-  doc.setTextColor(15, 23, 42);
-  const bizLines = doc.splitTextToSize(BUSINESS_INFO.name, contentWidth) as string[];
-  for (const line of bizLines) {
-    doc.text(line, pageWidth / 2, y, { align: 'center' });
-    y += lineH + 0.6;
-  }
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(smallFont);
-  doc.setTextColor(71, 85, 105);
-  doc.text(BUSINESS_INFO.location, pageWidth / 2, y, { align: 'center' });
-  y += lineH;
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(30, 41, 59);
-  doc.text(
-    `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}`,
-    pageWidth / 2,
-    y,
-    { align: 'center' }
-  );
-  y += 3.5;
-
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineDashPattern([1, 1], 0);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 4.5;
-
-  // Meta rows
-  const metaRows: [string, string][] = [
-    ['Bill No', payload.billNumber.trim() || 'AM-2901'],
-    ['Date', payload.billDateTime],
-    ['Customer', payload.customerName.trim() || 'Walk-in Customer'],
-    ...(payload.customerPhone ? [['Mobile', payload.customerPhone] as [string, string]] : []),
-    ['Mode', payload.paymentMode.split(' ')[0]],
-    ['Status', normalizedStatus],
-  ];
-
-  doc.setFontSize(smallFont);
-  for (const [label, val] of metaRows) {
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(100, 116, 139);
-    doc.text(`${label}:`, margin, y);
-    doc.setFont('helvetica', 'bold');
-    if (label === 'Status') {
-      const [r, g, b] = getPdfStatusRgb(normalizedStatus);
-      doc.setTextColor(r, g, b);
+    // Centered transparent AM Logo
+    if (logoDataUrl) {
+      const logoSize = isMini58 ? 14 : 18;
+      doc.addImage(logoDataUrl, 'PNG', (pageWidth - logoSize) / 2, y, logoSize, logoSize);
+      y += logoSize + 3.2;
     } else {
-      doc.setTextColor(15, 23, 42);
+      y += 1.5;
     }
-    const maxChars = isMini58 ? 20 : 25;
-    const trimmedVal = val.length > maxChars ? `${val.slice(0, maxChars - 2)}..` : val;
-    doc.text(trimmedVal, pageWidth - margin, y, { align: 'right' });
-    y += lineH;
-  }
 
-  y += 1.2;
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 4.5;
-
-  // Table header
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallFont);
-  doc.setTextColor(51, 65, 85);
-  doc.text('Service', margin, y);
-  doc.text('Qty', margin + itemColW + 5, y, { align: 'center' });
-  doc.text('Amount', pageWidth - margin, y, { align: 'right' });
-  y += 2.2;
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 4;
-
-  // Items
-  doc.setFontSize(baseFont - 0.5);
-  if (measuredItems.length === 0) {
-    doc.setFont('helvetica', 'normal');
-    doc.text('No items added', pageWidth / 2, y, { align: 'center' });
-    y += lineH + 2;
-  } else {
-    for (const { item, wrapped } of measuredItems) {
-      const rateNum = Number.parseFloat(item.rate);
-      const validRate = !Number.isNaN(rateNum) && rateNum > 0;
-      const lineAmount = validRate ? item.qty * rateNum : 0;
-
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(15, 23, 42);
-      doc.text(wrapped, margin, y);
-      doc.text(String(item.qty), margin + itemColW + 5, y, { align: 'center' });
-      doc.setFont('helvetica', 'bold');
-      doc.text(
-        validRate ? formatPdfRs(lineAmount) : 'Quote',
-        pageWidth - margin,
-        y,
-        { align: 'right' }
-      );
-      y += Math.max(lineH + 1.5, wrapped.length * lineH + 2);
+    // Centered shop header with safe wrapping
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(titleFont);
+    doc.setTextColor(15, 23, 42);
+    const bizLines = doc.splitTextToSize(BUSINESS_INFO.name, contentWidth) as string[];
+    for (const line of bizLines) {
+      doc.text(line, pageWidth / 2, y, { align: 'center' });
+      y += lineH + 0.5;
     }
-  }
 
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 4.5;
-
-  doc.setFontSize(smallFont);
-  if (payload.hasPricedItem) {
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(71, 85, 105);
-    doc.text('Subtotal', margin, y);
-    doc.text(formatPdfRs(payload.subtotal), pageWidth - margin, y, { align: 'right' });
-    y += lineH;
-  }
-
-  if (payload.totalDiscountOnBill > 0) {
-    doc.setTextColor(4, 120, 87);
-    doc.text('Discount / Credits', margin, y);
-    doc.text(`- ${formatPdfRs(payload.totalDiscountOnBill)}`, pageWidth - margin, y, {
-      align: 'right',
-    });
-    y += lineH;
-  }
-
-  y += 1.5;
-  doc.setFillColor(239, 246, 255);
-  doc.rect(margin, y - 3.5, contentWidth, 10.5, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(baseFont + 1.6);
-  doc.setTextColor(30, 58, 138);
-  doc.text('NET TOTAL', margin + 2, y + 3);
-  doc.text(
-    payload.hasPricedItem ? formatPdfRs(payload.netPayable) : 'As Quoted',
-    pageWidth - margin - 2,
-    y + 3,
-    { align: 'right' }
-  );
-  y += 10.5;
-
-  if (payload.notes.trim()) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(smallFont);
     doc.setTextColor(71, 85, 105);
-    const wrappedNotes = doc.splitTextToSize(`Ref: ${payload.notes.trim()}`, contentWidth) as string[];
-    doc.text(wrappedNotes, margin, y);
-    y += wrappedNotes.length * lineH + 2.5;
-  }
+    const locLines = doc.splitTextToSize(BUSINESS_INFO.location, contentWidth) as string[];
+    for (const line of locLines) {
+      doc.text(line, pageWidth / 2, y, { align: 'center' });
+      y += lineH - 0.2;
+    }
 
-  doc.setLineDashPattern([1, 1], 0);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 4.5;
-
-  if (payload.showQr && qrDataUrl && !isVerifiedPaid) {
-    const qrSize = isMini58 ? 23 : 28;
-    doc.addImage(qrDataUrl, 'PNG', (pageWidth - qrSize) / 2, y, qrSize, qrSize);
-    y += qrSize + 3.5;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(smallFont - 0.5);
-    doc.setTextColor(30, 64, 175);
-    doc.text('SCAN & PAY VIA UPI', pageWidth / 2, y, { align: 'center' });
-    y += 4.5;
-  }
+    doc.setTextColor(30, 41, 59);
+    const phoneText = `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}`;
+    const phoneLines = doc.splitTextToSize(phoneText, contentWidth) as string[];
+    for (const line of phoneLines) {
+      doc.text(line, pageWidth / 2, y, { align: 'center' });
+      y += lineH - 0.1;
+    }
+    y += 1.8;
 
-  if (stampDataUrl) {
-    const stampSize = isMini58 ? 28 : 36;
-    doc.addImage(stampDataUrl, 'PNG', (pageWidth - stampSize) / 2, y, stampSize, stampSize);
-    y += stampSize + 3.5;
-  }
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.25);
+    doc.setLineDashPattern([1, 1], 0);
+    doc.line(margin, y, pageWidth - margin, y);
+    y += 4.2;
 
-  doc.setDrawColor(71, 85, 105);
-  doc.setLineDashPattern([], 0);
-  const sigHalfW = isMini58 ? 18 : 25;
-  doc.line(pageWidth / 2 - sigHalfW, y + 3, pageWidth / 2 + sigHalfW, y + 3);
-  y += 7;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallFont);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Authorized Signatory', pageWidth / 2, y, { align: 'center' });
-  y += lineH + 1.5;
+    // Symmetrical key-value meta rows
+    const metaRows: [string, string][] = [
+      ['Bill No', payload.billNumber.trim() || 'AM-2901'],
+      ['Date', payload.billDateTime],
+      ['Customer', payload.customerName.trim() || 'Walk-in Customer'],
+      ...(payload.customerPhone ? [['Mobile', payload.customerPhone] as [string, string]] : []),
+      ['Mode', payload.paymentMode.split(' ')[0]],
+      ['Status', normalizedStatus],
+    ];
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallFont);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Thank you for choosing AM', pageWidth / 2, y, { align: 'center' });
-  y += lineH;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(smallFont - 0.6);
-  doc.setTextColor(100, 116, 139);
-  doc.text(`Email : ${BUSINESS_INFO.email}`, pageWidth / 2, y, { align: 'center' });
+    doc.setFontSize(smallFont);
+    const maxValWidth = contentWidth * 0.68;
+    for (const [label, val] of metaRows) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 116, 139);
+      doc.text(`${label}:`, margin, y);
+      doc.setFont('helvetica', 'bold');
+      if (label === 'Status') {
+        const [r, g, b] = getPdfStatusRgb(normalizedStatus);
+        doc.setTextColor(r, g, b);
+      } else {
+        doc.setTextColor(15, 23, 42);
+      }
+      const wrappedVal = doc.splitTextToSize(val, maxValWidth) as string[];
+      wrappedVal.forEach((vLine, vIdx) => {
+        doc.text(vLine, pageWidth - margin, y + vIdx * (lineH - 0.3), { align: 'right' });
+      });
+      y += Math.max(lineH, wrappedVal.length * (lineH - 0.3) + 0.6);
+    }
+
+    y += 1.0;
+    doc.line(margin, y, pageWidth - margin, y);
+    y += 4.2;
+
+    // 3-Column Table Header
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFont);
+    doc.setTextColor(30, 41, 59);
+    doc.text('Service', margin, y);
+    doc.text('Qty', qtyCenterX, y, { align: 'center' });
+    doc.text('Amount', pageWidth - margin, y, { align: 'right' });
+    y += 2.0;
+    doc.line(margin, y, pageWidth - margin, y);
+    y += 3.8;
+
+    // Items
+    doc.setFontSize(baseFont - 0.3);
+    if (payload.items.length === 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(148, 163, 184);
+      doc.text('No items added', pageWidth / 2, y, { align: 'center' });
+      y += lineH + 2;
+    } else {
+      for (const item of payload.items) {
+        const wrapped = doc.splitTextToSize(item.name || 'Service', itemColW) as string[];
+        const rateNum = Number.parseFloat(item.rate);
+        const validRate = !Number.isNaN(rateNum) && rateNum > 0;
+        const lineAmount = validRate ? item.qty * rateNum : 0;
+
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(15, 23, 42);
+        doc.text(wrapped, margin, y);
+        doc.text(String(item.qty), qtyCenterX, y, { align: 'center' });
+        doc.setFont('helvetica', 'bold');
+        doc.text(
+          validRate ? formatPdfRs(lineAmount) : 'Quote',
+          pageWidth - margin,
+          y,
+          { align: 'right' }
+        );
+        y += Math.max(lineH + 1.4, wrapped.length * (lineH - 0.2) + 2.0);
+      }
+    }
+
+    doc.line(margin, y, pageWidth - margin, y);
+    y += 4.2;
+
+    doc.setFontSize(smallFont);
+    if (payload.hasPricedItem) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(71, 85, 105);
+      doc.text('Subtotal', margin, y);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 23, 42);
+      doc.text(formatPdfRs(payload.subtotal), pageWidth - margin, y, { align: 'right' });
+      y += lineH;
+    }
+
+    if (payload.totalDiscountOnBill > 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(4, 120, 87);
+      doc.text('Discount / Credits', margin, y);
+      doc.setFont('helvetica', 'bold');
+      doc.text(`- ${formatPdfRs(payload.totalDiscountOnBill)}`, pageWidth - margin, y, {
+        align: 'right',
+      });
+      y += lineH;
+    }
+
+    // Highlighted Net Total bar
+    y += 1.2;
+    const netBoxH = isMini58 ? 9.5 : 10.5;
+    doc.setFillColor(239, 246, 255);
+    doc.setDrawColor(147, 197, 253);
+    doc.setLineDashPattern([], 0);
+    doc.roundedRect(margin, y - 3.0, contentWidth, netBoxH, 1.4, 1.4, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(baseFont + 1.2);
+    doc.setTextColor(30, 58, 138);
+    const netTextY = y - 3.0 + netBoxH * 0.65;
+    doc.text('NET TOTAL', margin + 2, netTextY);
+    doc.text(
+      payload.hasPricedItem ? formatPdfRs(payload.netPayable) : 'As Quoted',
+      pageWidth - margin - 2,
+      netTextY,
+      { align: 'right' }
+    );
+    y += netBoxH + 1.2;
+
+    if (payload.notes.trim()) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(smallFont);
+      doc.setTextColor(71, 85, 105);
+      const wrappedNotes = doc.splitTextToSize(`Ref: ${payload.notes.trim()}`, contentWidth) as string[];
+      doc.text(wrappedNotes, margin, y);
+      y += wrappedNotes.length * (lineH - 0.2) + 2.2;
+    }
+
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineDashPattern([1, 1], 0);
+    doc.line(margin, y, pageWidth - margin, y);
+    y += 4.2;
+
+    if (payload.showQr && qrDataUrl && !isVerifiedPaid) {
+      const qrSize = isMini58 ? 22 : 27;
+      doc.addImage(qrDataUrl, 'PNG', (pageWidth - qrSize) / 2, y, qrSize, qrSize);
+      y += qrSize + 3.2;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(smallFont - 0.4);
+      doc.setTextColor(30, 64, 175);
+      doc.text('SCAN & PAY VIA UPI', pageWidth / 2, y, { align: 'center' });
+      y += 4.2;
+    }
+
+    if (stampDataUrl) {
+      const stampSize = isMini58 ? 26 : 34;
+      doc.addImage(stampDataUrl, 'PNG', (pageWidth - stampSize) / 2, y, stampSize, stampSize);
+      y += stampSize + 3.2;
+    }
+
+    doc.setDrawColor(71, 85, 105);
+    doc.setLineDashPattern([], 0);
+    const sigHalfW = isMini58 ? 18 : 24;
+    doc.line(pageWidth / 2 - sigHalfW, y + 2.5, pageWidth / 2 + sigHalfW, y + 2.5);
+    y += 6.2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFont);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Authorized Signatory', pageWidth / 2, y, { align: 'center' });
+    y += lineH + 1.0;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFont);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Thank you for choosing AM', pageWidth / 2, y, { align: 'center' });
+    y += lineH - 0.2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(smallFont - 0.6);
+    doc.setTextColor(100, 116, 139);
+    const emailLines = doc.splitTextToSize(`Email : ${BUSINESS_INFO.email}`, contentWidth) as string[];
+    for (const line of emailLines) {
+      doc.text(line, pageWidth / 2, y, { align: 'center' });
+      y += lineH - 0.4;
+    }
+
+    return y + margin + 2;
+  };
+
+  // Pass 1: exact roll length measurement
+  const measureDoc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageWidth, 600],
+  });
+  const exactHeight = Math.max(125, Math.ceil(renderThermalContent(measureDoc)));
+
+  // Pass 2: final cleanly trimmed thermal PDF
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageWidth, exactHeight],
+    compress: true,
+  });
+  renderThermalContent(doc);
 
   return doc.output('blob');
+}
+
+interface SheetPdfScaleProfile {
+  hScale: number; // typography & horizontal proportions
+  vScale: number; // vertical rhythm, logo/QR/stamp heights so portrait & landscape both align on 1 page
+  innerPad: number;
+}
+
+function getSheetPdfScaleProfile(
+  sizeId: BillPaperSizeId,
+  orientation: BillPrintOrientation
+): SheetPdfScaleProfile {
+  const isLandscape = orientation === 'landscape';
+  switch (sizeId) {
+    case 'a3':
+      return isLandscape
+        ? { hScale: 1.32, vScale: 0.96, innerPad: 4.5 }
+        : { hScale: 1.38, vScale: 1.30, innerPad: 5.0 };
+    case 'legal':
+      return isLandscape
+        ? { hScale: 1.06, vScale: 0.72, innerPad: 3.5 }
+        : { hScale: 1.03, vScale: 1.08, innerPad: 3.5 };
+    case 'letter':
+      return isLandscape
+        ? { hScale: 1.02, vScale: 0.72, innerPad: 3.5 }
+        : { hScale: 1.02, vScale: 0.94, innerPad: 3.5 };
+    case 'a5':
+      return isLandscape
+        ? { hScale: 0.84, vScale: 0.54, innerPad: 2.5 }
+        : { hScale: 0.75, vScale: 0.73, innerPad: 2.5 };
+    case 'a6':
+      return isLandscape
+        ? { hScale: 0.64, vScale: 0.41, innerPad: 2.0 }
+        : { hScale: 0.57, vScale: 0.52, innerPad: 1.8 };
+    case 'a4':
+    default:
+      return isLandscape
+        ? { hScale: 1.03, vScale: 0.71, innerPad: 3.5 }
+        : { hScale: 1.0, vScale: 1.0, innerPad: 3.5 };
+  }
 }
 
 async function generateSheetPdf(
@@ -867,163 +1244,152 @@ async function generateSheetPdf(
     compress: true,
   });
 
-  // Full, normal readable invoice scale tuned per paper size (A6, A5, A4, Letter, Legal, A3)
-  const rawWidthRatio = widthMm / 210;
-  const scale =
-    sizeId === 'a3'
-      ? Math.min(1.52, Math.max(1.36, rawWidthRatio))
-      : sizeId === 'a5'
-        ? effectiveOrientation === 'landscape'
-          ? 0.96
-          : 0.78
-        : sizeId === 'a6'
-          ? effectiveOrientation === 'landscape'
-            ? 0.72
-            : 0.60
-          : Math.min(1.22, Math.max(1.0, rawWidthRatio * 1.02));
+  const { hScale, vScale, innerPad } = getSheetPdfScaleProfile(sizeId, effectiveOrientation);
+  const fontScale = Math.min(hScale, vScale * 1.18);
   const margin = spec.marginMm;
-  const contentWidth = widthMm - margin * 2;
-  const footerReserve = 34 * scale + margin;
+  const frameX = margin;
+  const frameY = margin;
+  const frameW = widthMm - margin * 2;
+  const frameH = heightMm - margin * 2;
 
-  // Normal full-size invoice typography (A4: 19pt heading, 11.5pt body, 9.8pt secondary, 17pt Net Payable)
-  const h1Size = 18.8 * scale;
-  const h2Size = 14.0 * scale;
-  const bodySize = 11.5 * scale;
-  const smallSize = 9.6 * scale;
-  const lineH = 5.4 * scale;
+  // Single unified inner content alignment axis (header, meta card, table, totals, footer all lock to contentX..contentRight)
+  const contentX = frameX + innerPad;
+  const contentW = frameW - innerPad * 2;
+  const contentRight = contentX + contentW;
 
-  let y = margin;
+  // Crisp readable typography scaled safely for both width and height
+  const h1Size = 17.5 * fontScale;
+  const h2Size = 13.0 * fontScale;
+  const bodySize = 11.0 * fontScale;
+  const smallSize = 9.2 * fontScale;
+  const microSize = Math.max(6.2, 8.0 * fontScale);
+  const lineH = Math.max(3.3, 4.9 * vScale);
+  const smallLineH = Math.max(2.9, 4.2 * vScale);
 
-  // Outer crisp invoice border frame spanning the whole printable page
+  const [statusR, statusG, statusB] = getPdfStatusRgb(normalizedStatus);
+
+  // Outer invoice page frame + top studio accent bar
   const drawPageFrame = () => {
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.35);
-    doc.roundedRect(
-      margin - 1.5,
-      margin - 1.5,
-      contentWidth + 3,
-      heightMm - margin * 2 + 3,
-      2.5 * scale,
-      2.5 * scale,
-      'S'
-    );
+    doc.roundedRect(frameX, frameY, frameW, frameH, 2.2 * vScale, 2.2 * vScale, 'S');
+
+    const barH = Math.max(1.5, 2.5 * vScale);
+    doc.setFillColor(29, 78, 216);
+    doc.rect(frameX + 0.2, frameY + 0.2, (frameW - 0.4) * 0.55, barH, 'F');
+    doc.setFillColor(79, 70, 229);
+    doc.rect(frameX + 0.2 + (frameW - 0.4) * 0.55, frameY + 0.2, (frameW - 0.4) * 0.25, barH, 'F');
+    doc.setFillColor(245, 158, 11);
+    doc.rect(frameX + 0.2 + (frameW - 0.4) * 0.8, frameY + 0.2, (frameW - 0.4) * 0.2, barH, 'F');
   };
+
   drawPageFrame();
 
-  // Top studio ribbon
-  doc.setFillColor(29, 78, 216);
-  doc.rect(margin, y, contentWidth * 0.55, 2.8 * scale, 'F');
-  doc.setFillColor(79, 70, 229);
-  doc.rect(margin + contentWidth * 0.55, y, contentWidth * 0.25, 2.8 * scale, 'F');
-  doc.setFillColor(245, 158, 11);
-  doc.rect(margin + contentWidth * 0.8, y, contentWidth * 0.2, 2.8 * scale, 'F');
-  y += 6.5 * scale;
+  let y = frameY + Math.max(1.5, 2.5 * vScale) + Math.max(2.6, 4.2 * vScale);
 
-  // Letterhead with High-Res Transparent AM Logo (no dark background)
-  const logoSize = 21 * scale;
+  // ── 1. HEADER: Locked Left Brand Column + Locked Right Invoice Column (zero overlap) ──
+  const logoSize = Math.max(10.5, 19.5 * vScale);
+  const logoGap = Math.max(2.5, 4.0 * hScale);
+  const rightHeaderW = Math.max(32, contentW * 0.34);
+  const headerTextX = contentX + (logoDataUrl ? logoSize + logoGap : 0);
+  const leftTextMaxW = Math.max(36, contentW - rightHeaderW - (logoDataUrl ? logoSize + logoGap : 0) - 3);
+
   if (logoDataUrl) {
-    doc.addImage(logoDataUrl, 'PNG', margin + 1.5 * scale, y - 0.5 * scale, logoSize, logoSize);
+    doc.addImage(logoDataUrl, 'PNG', contentX, y, logoSize, logoSize);
   }
 
-  const headerTextX = margin + (logoDataUrl ? logoSize + 4.5 * scale : 1.5 * scale);
-  const maxHeaderLeftW = contentWidth * 0.64 - (logoDataUrl ? logoSize + 4.5 * scale : 0);
+  let leftY = y + Math.max(3.6, 4.8 * vScale);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(15, 23, 42);
   doc.setFontSize(h1Size);
-  const shopNameLines = doc.splitTextToSize(BUSINESS_INFO.name, Math.max(40, maxHeaderLeftW)) as string[];
-  doc.text(shopNameLines, headerTextX, y + 5.8 * scale);
-  const shopNameExtraY = Math.max(0, shopNameLines.length - 1) * (h1Size * 0.42);
+  doc.setTextColor(15, 23, 42);
+  const shopNameLines = doc.splitTextToSize(BUSINESS_INFO.name, leftTextMaxW) as string[];
+  shopNameLines.forEach((line, idx) => {
+    doc.text(line, headerTextX, leftY + idx * (h1Size * 0.42));
+  });
+  leftY += shopNameLines.length * (h1Size * 0.42) + 1.0 * vScale;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
   doc.setTextColor(71, 85, 105);
-  doc.text(BUSINESS_INFO.location, headerTextX, y + 11.2 * scale + shopNameExtraY);
-  doc.text(
-    `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}`,
-    headerTextX,
-    y + 15.8 * scale + shopNameExtraY
-  );
-  doc.setTextColor(30, 64, 175);
-  doc.text(
-    `Email : ${BUSINESS_INFO.email}`,
-    headerTextX,
-    y + 20.2 * scale + shopNameExtraY
-  );
+  const locLines = doc.splitTextToSize(BUSINESS_INFO.location, leftTextMaxW) as string[];
+  locLines.forEach((line, idx) => {
+    doc.text(line, headerTextX, leftY + idx * smallLineH);
+  });
+  leftY += locLines.length * smallLineH;
 
-  // Invoice Right Block
-  const rightEdge = widthMm - margin - 1.5 * scale;
+  const phoneLines = doc.splitTextToSize(
+    `Ph: ${BUSINESS_INFO.phones[0].display} / ${BUSINESS_INFO.phones[1].display}`,
+    leftTextMaxW
+  ) as string[];
+  phoneLines.forEach((line, idx) => {
+    doc.text(line, headerTextX, leftY + idx * smallLineH);
+  });
+  leftY += phoneLines.length * smallLineH;
+
+  doc.setTextColor(30, 64, 175);
+  const emailLines = doc.splitTextToSize(`Email : ${BUSINESS_INFO.email}`, leftTextMaxW) as string[];
+  emailLines.forEach((line, idx) => {
+    doc.text(line, headerTextX, leftY + idx * smallLineH);
+  });
+  leftY += emailLines.length * smallLineH;
+
+  // Right Invoice Column
+  let rightY = y + Math.max(3.2, 4.2 * vScale);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallSize);
+  doc.setFontSize(microSize);
   doc.setTextColor(29, 78, 216);
-  doc.text('SERVICE INVOICE', rightEdge, y + 4.2 * scale, { align: 'right' });
+  doc.text('SERVICE INVOICE', contentRight, rightY, { align: 'right' });
+  rightY += Math.max(3.8, 5.4 * vScale);
 
   doc.setFontSize(h2Size);
   doc.setTextColor(15, 23, 42);
-  doc.text(payload.billNumber.trim() || 'AM-2901', rightEdge, y + 10.2 * scale, {
-    align: 'right',
-  });
+  doc.text(payload.billNumber.trim() || 'AM-2901', contentRight, rightY, { align: 'right' });
+  rightY += Math.max(3.4, 4.6 * vScale);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
   doc.setTextColor(71, 85, 105);
-  doc.text(payload.billDateTime, rightEdge, y + 15.0 * scale, { align: 'right' });
-
-  const [statusR, statusG, statusB] = getPdfStatusRgb(normalizedStatus);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(bodySize * 0.92);
-  doc.setTextColor(statusR, statusG, statusB);
-  doc.text(normalizedStatus, rightEdge, y + 20.0 * scale, {
-    align: 'right',
+  const dateLines = doc.splitTextToSize(payload.billDateTime, rightHeaderW) as string[];
+  dateLines.forEach((line, idx) => {
+    doc.text(line, contentRight, rightY + idx * smallLineH, { align: 'right' });
   });
+  rightY += dateLines.length * smallLineH + 0.6 * vScale;
 
-  y += Math.max(23.5 * scale, 22.5 * scale + shopNameExtraY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(smallSize * 1.02);
+  doc.setTextColor(statusR, statusG, statusB);
+  doc.text(normalizedStatus, contentRight, rightY, { align: 'right' });
+  rightY += smallLineH;
+
+  y = Math.max(y + logoSize, leftY, rightY) + Math.max(1.8, 3.0 * vScale);
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.35);
-  doc.line(margin, y, widthMm - margin, y);
-  y += 5.5 * scale;
+  doc.line(contentX, y, contentRight, y);
+  y += Math.max(2.6, 4.5 * vScale);
 
-  // Customer & Payment Info Card
-  const metaBoxH = 24 * scale;
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(margin + 1 * scale, y, contentWidth - 2 * scale, metaBoxH, 2.2 * scale, 2.2 * scale, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallSize * 0.88);
-  doc.setTextColor(100, 116, 139);
-  doc.text('BILLED TO', margin + 4.5 * scale, y + 5.8 * scale);
-  doc.text('PAYMENT INFO', widthMm - margin - 4.5 * scale, y + 5.8 * scale, {
-    align: 'right',
-  });
+  // ── 2. CUSTOMER & PAYMENT INFO CARD (Dynamic height, strict 50/50 columns, zero collision) ──
+  const cardPadX = Math.max(2.5, 4.2 * hScale);
+  const cardPadY = Math.max(2.4, 3.8 * vScale);
+  const cardColW = (contentW - cardPadX * 2 - 4) / 2;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(bodySize + 1.5 * scale);
-  doc.setTextColor(15, 23, 42);
-  doc.text(
+  doc.setFontSize(bodySize + 0.6 * fontScale);
+  const custNameLines = doc.splitTextToSize(
     payload.customerName.trim() || 'Walk-in Customer',
-    margin + 4.5 * scale,
-    y + 12.2 * scale
-  );
-
+    cardColW
+  ) as string[];
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
-  doc.setTextColor(71, 85, 105);
-  doc.text(
+  const custPhoneLines = doc.splitTextToSize(
     `Mobile: ${payload.customerPhone || 'Not provided'}`,
-    margin + 4.5 * scale,
-    y + 18.2 * scale
-  );
+    cardColW
+  ) as string[];
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(bodySize + 0.3 * scale);
-  doc.setTextColor(15, 23, 42);
-  doc.text(payload.paymentMode, widthMm - margin - 4.5 * scale, y + 12.2 * scale, {
-    align: 'right',
-  });
-
+  doc.setFontSize(bodySize + 0.2 * fontScale);
+  const payModeLines = doc.splitTextToSize(payload.paymentMode, cardColW) as string[];
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(smallSize);
-  doc.setTextColor(71, 85, 105);
   const totalQty = payload.items.reduce((sum, item) => sum + item.qty, 0);
   const rightMetaSubtext =
     normalizedStatus === 'PARTIALLY PAID' && (payload.paidAmount ?? 0) > 0
@@ -1033,36 +1399,104 @@ async function generateSheetPdf(
       : payload.showQr
         ? `UPI: ${payload.upiId} · ${payload.items.length} items (${totalQty} qty)`
         : `Items: ${payload.items.length} · Total Qty: ${totalQty}`;
-  doc.text(rightMetaSubtext, widthMm - margin - 4.5 * scale, y + 18.2 * scale, {
-    align: 'right',
+  const rightSubLines = doc.splitTextToSize(rightMetaSubtext, cardColW) as string[];
+
+  const labelGap = Math.max(3.2, 4.8 * vScale);
+  const leftCardContentH =
+    labelGap + custNameLines.length * lineH + custPhoneLines.length * smallLineH;
+  const rightCardContentH =
+    labelGap + payModeLines.length * lineH + rightSubLines.length * smallLineH;
+  const metaBoxH = Math.max(leftCardContentH, rightCardContentH) + cardPadY * 2;
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(contentX, y, contentW, metaBoxH, 2.0 * vScale, 2.0 * vScale, 'FD');
+
+  const metaTopY = y + cardPadY + Math.max(2.2, 3.0 * vScale);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(microSize);
+  doc.setTextColor(100, 116, 139);
+  doc.text('BILLED TO', contentX + cardPadX, metaTopY);
+  doc.text('PAYMENT INFO', contentRight - cardPadX, metaTopY, { align: 'right' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(bodySize + 0.6 * fontScale);
+  doc.setTextColor(15, 23, 42);
+  let metaLeftY = metaTopY + labelGap;
+  custNameLines.forEach((line, idx) => {
+    doc.text(line, contentX + cardPadX, metaLeftY + idx * lineH);
+  });
+  metaLeftY += custNameLines.length * lineH;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(smallSize);
+  doc.setTextColor(71, 85, 105);
+  custPhoneLines.forEach((line, idx) => {
+    doc.text(line, contentX + cardPadX, metaLeftY + idx * smallLineH);
   });
 
-  y += metaBoxH + 6.5 * scale;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(bodySize + 0.2 * fontScale);
+  doc.setTextColor(15, 23, 42);
+  let metaRightY = metaTopY + labelGap;
+  payModeLines.forEach((line, idx) => {
+    doc.text(line, contentRight - cardPadX, metaRightY + idx * lineH, { align: 'right' });
+  });
+  metaRightY += payModeLines.length * lineH;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(smallSize);
+  doc.setTextColor(71, 85, 105);
+  rightSubLines.forEach((line, idx) => {
+    doc.text(line, contentRight - cardPadX, metaRightY + idx * smallLineH, { align: 'right' });
+  });
 
-  // Table Columns (wide comfortable columns)
-  const tableX = margin + 1 * scale;
-  const tableW = contentWidth - 2 * scale;
-  const colIdxW = 12 * scale;
-  const colQtyW = 16 * scale;
-  const colRateW = 30 * scale;
-  const colAmtW = 34 * scale;
+  y += metaBoxH + Math.max(3.0, 5.2 * vScale);
+
+  // ── 3. ITEMIZED TABLE (Proportional percentage columns tailored to every sheet width) ──
+  const tableX = contentX;
+  const tableW = contentW;
+  const isNarrowSheet = contentW < 110;
+  const colIdxW = tableW * (isNarrowSheet ? 0.08 : 0.065);
+  const colQtyW = tableW * (isNarrowSheet ? 0.10 : 0.085);
+  const colRateW = tableW * (isNarrowSheet ? 0.20 : 0.175);
+  const colAmtW = tableW * (isNarrowSheet ? 0.22 : 0.195);
   const colDescW = tableW - colIdxW - colQtyW - colRateW - colAmtW;
 
-  const colIdxX = tableX + 3 * scale;
-  const colDescX = tableX + colIdxW;
-  const colQtyX = tableX + colIdxW + colDescW + colQtyW / 2;
-  const colRateX = tableX + colIdxW + colDescW + colQtyW + colRateW - 2.5 * scale;
-  const colAmtX = tableX + tableW - 3 * scale;
+  const colIdxEnd = tableX + colIdxW;
+  const colDescEnd = colIdxEnd + colDescW;
+  const colQtyEnd = colDescEnd + colQtyW;
+  const colRateEnd = colQtyEnd + colRateW;
+
+  const colIdxX = tableX + colIdxW / 2;
+  const colDescX = colIdxEnd + Math.max(1.8, 3.0 * hScale);
+  const colQtyX = colDescEnd + colQtyW / 2;
+  const colRateX = colRateEnd - Math.max(1.8, 3.0 * hScale);
+  const colAmtX = tableX + tableW - Math.max(1.8, 3.0 * hScale);
+
+  // Pre-calculate exact summary + footer height so page breaks & bottom anchoring are pixel-accurate
+  const stampSize = Math.max(15, 32 * vScale);
+  const qrSize = Math.max(13, 23 * vScale);
+  const totalBoxH = Math.max(10, 14.5 * vScale);
+  const extraTotalsH =
+    (payload.hasPricedItem ? Math.max(4.0, 5.5 * vScale) : 0) +
+    (payload.totalDiscountOnBill > 0 ? Math.max(4.0, 5.5 * vScale) : 0);
+  const summarySectionH = extraTotalsH + totalBoxH + Math.max(5.5, 9.0 * vScale);
+  const footerSectionH =
+    Math.max(stampSize + Math.max(9.5, 14.5 * vScale), payload.showQr && qrDataUrl ? qrSize + 8 * vScale : 18 * vScale) +
+    Math.max(4.5, 7.0 * vScale);
+  const totalBottomBlockH = summarySectionH + footerSectionH;
+  const pageFooterSafeBottom = frameY + frameH - Math.max(4.2, 6.2 * vScale);
+  const tableBreakLimitY = pageFooterSafeBottom - Math.max(14, 22 * vScale);
 
   const drawTableHeader = () => {
-    const headerH = 9.5 * scale;
+    const headerH = Math.max(6.2, 9.0 * vScale);
     doc.setFillColor(15, 23, 42);
     doc.rect(tableX, y, tableW, headerH, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(smallSize * 1.02);
+    doc.setFontSize(smallSize * 1.0);
     doc.setTextColor(255, 255, 255);
-    const textY = y + headerH * 0.66;
-    doc.text('#', colIdxX, textY);
+    const textY = y + headerH * 0.65;
+    doc.text('#', colIdxX, textY, { align: 'center' });
     doc.text('Service Particulars', colDescX, textY);
     doc.text('Qty', colQtyX, textY, { align: 'center' });
     doc.text('Rate', colRateX, textY, { align: 'right' });
@@ -1070,32 +1504,49 @@ async function generateSheetPdf(
     y += headerH;
   };
 
+  const drawTableVerticalBorders = (topY: number, bottomY: number) => {
+    if (bottomY <= topY + 0.5) return;
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.rect(tableX, topY, tableW, bottomY - topY, 'S');
+    doc.line(colIdxEnd, topY, colIdxEnd, bottomY);
+    doc.line(colDescEnd, topY, colDescEnd, bottomY);
+    doc.line(colQtyEnd, topY, colQtyEnd, bottomY);
+    doc.line(colRateEnd, topY, colRateEnd, bottomY);
+  };
+
   drawTableHeader();
-  const tableBodyTopY = y;
+  let pageTableBodyTopY = y;
 
   if (payload.items.length === 0) {
+    const emptyH = Math.max(11, 16 * vScale);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(bodySize);
     doc.setTextColor(148, 163, 184);
-    doc.text('No services added to this bill.', widthMm / 2, y + 12 * scale, {
+    doc.text('No services added to this bill.', tableX + tableW / 2, y + emptyH * 0.6, {
       align: 'center',
     });
-    y += 20 * scale;
+    y += emptyH;
   } else {
     payload.items.forEach((row, idx) => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(bodySize);
       const wrappedDesc = doc.splitTextToSize(
         row.name || 'Service',
-        Math.max(24, colDescW - 4 * scale)
+        Math.max(20, colDescW - Math.max(3.6, 6.0 * hScale))
       ) as string[];
-      const rowH = Math.max(9.8 * scale, wrappedDesc.length * lineH + 4.6 * scale);
+      const rowH = Math.max(
+        Math.max(6.2, 9.2 * vScale),
+        wrappedDesc.length * lineH + Math.max(2.6, 4.2 * vScale)
+      );
 
-      if (y + rowH > heightMm - footerReserve) {
+      if (y + rowH > tableBreakLimitY) {
+        drawTableVerticalBorders(pageTableBodyTopY, y);
         doc.addPage([widthMm, heightMm], effectiveOrientation);
         drawPageFrame();
-        y = margin + 2 * scale;
+        y = frameY + Math.max(1.5, 2.5 * vScale) + Math.max(3.0, 5.0 * vScale);
         drawTableHeader();
+        pageTableBodyTopY = y;
       }
 
       if (idx % 2 === 1) {
@@ -1106,26 +1557,31 @@ async function generateSheetPdf(
       const rateNum = Number.parseFloat(row.rate);
       const validRate = !Number.isNaN(rateNum) && rateNum > 0;
       const lineAmount = validRate ? row.qty * rateNum : 0;
-      const textY = y + 6.4 * scale;
+      const firstLineY =
+        wrappedDesc.length === 1
+          ? y + rowH * 0.62
+          : y + Math.max(4.0, 5.6 * vScale);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(smallSize);
       doc.setTextColor(100, 116, 139);
-      doc.text(String(idx + 1).padStart(2, '0'), colIdxX, textY);
+      doc.text(String(idx + 1).padStart(2, '0'), colIdxX, firstLineY, { align: 'center' });
 
       doc.setFontSize(bodySize);
       doc.setTextColor(15, 23, 42);
-      doc.text(wrappedDesc, colDescX, textY);
+      wrappedDesc.forEach((dLine, dIdx) => {
+        doc.text(dLine, colDescX, firstLineY + dIdx * lineH);
+      });
 
       doc.setTextColor(51, 65, 85);
-      doc.text(String(row.qty), colQtyX, textY, { align: 'center' });
-      doc.text(validRate ? formatPdfRs(rateNum) : '-', colRateX, textY, {
+      doc.text(String(row.qty), colQtyX, firstLineY, { align: 'center' });
+      doc.text(validRate ? formatPdfRs(rateNum) : '-', colRateX, firstLineY, {
         align: 'right',
       });
 
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(15, 23, 42);
-      doc.text(validRate ? formatPdfRs(lineAmount) : 'As Quoted', colAmtX, textY, {
+      doc.text(validRate ? formatPdfRs(lineAmount) : 'As Quoted', colAmtX, firstLineY, {
         align: 'right',
       });
 
@@ -1136,196 +1592,224 @@ async function generateSheetPdf(
     });
   }
 
-  // Ensure Totals + Stamp & Signature Footer stay together and naturally fill the full sheet height
-  const summaryAndFooterH = 92 * scale;
-  if (y + summaryAndFooterH > heightMm - margin - 4) {
+  // Anchor summary + footer cleanly to the lower band of the page (or new page if overflowing)
+  const targetBottomStartY = pageFooterSafeBottom - totalBottomBlockH;
+  if (y + totalBottomBlockH > pageFooterSafeBottom) {
+    drawTableVerticalBorders(pageTableBodyTopY, y);
     doc.addPage([widthMm, heightMm], effectiveOrientation);
     drawPageFrame();
-    y = margin + 4 * scale;
+    y = frameY + Math.max(1.5, 2.5 * vScale) + Math.max(4.0, 6.0 * vScale);
   } else {
-    // Anchor summary & footer nicely toward the lower portion of the page (standard full-page invoice look)
-    const targetFooterStartY = heightMm - margin - summaryAndFooterH - 6 * scale;
-    if (targetFooterStartY > y + 8 * scale) {
-      // Draw subtle vertical column dividers down the open table space for a crisp printed invoice ledger
-      const tableBottomY = Math.min(targetFooterStartY - 4 * scale, y + (targetFooterStartY - y) * 0.85);
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.25);
-      doc.rect(tableX, tableBodyTopY, tableW, Math.max(0, tableBottomY - tableBodyTopY), 'S');
-      y = tableBottomY + 4 * scale;
-    } else {
-      y += 6 * scale;
-    }
+    const ledgerBottomY = Math.max(y, targetBottomStartY - Math.max(3.5, 5.5 * vScale));
+    drawTableVerticalBorders(pageTableBodyTopY, ledgerBottomY);
+    y = ledgerBottomY + Math.max(3.5, 5.5 * vScale);
   }
 
-  // Summary Totals Right Half + Notes Left Half
-  const rightHalfX = tableX + tableW * 0.5;
-  const rightHalfW = tableW * 0.5;
-  const notesYStart = y;
+  // ── 4. SUMMARY ROW: Aligned Left Remarks + Right Totals & Net Payable Box ──
+  const summaryGap = Math.max(4, 7 * hScale);
+  const leftSummaryW = (tableW - summaryGap) * 0.48;
+  const rightSummaryW = tableW - leftSummaryW - summaryGap;
+  const rightSummaryX = tableX + leftSummaryW + summaryGap;
+  const notesStartY = y;
 
   if (payload.notes.trim()) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(smallSize * 0.9);
+    doc.setFontSize(microSize);
     doc.setTextColor(100, 116, 139);
-    doc.text('REFERENCE / APPLICATION ID', tableX, notesYStart + 4 * scale);
+    doc.text('REFERENCE / APPLICATION ID', tableX, notesStartY + Math.max(3.0, 3.8 * vScale));
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(smallSize);
     doc.setTextColor(15, 23, 42);
-    const wrappedNotes = doc.splitTextToSize(
-      payload.notes.trim(),
-      tableW * 0.45
-    ) as string[];
-    doc.text(wrappedNotes, tableX, notesYStart + 9 * scale);
+    const wrappedNotes = doc.splitTextToSize(payload.notes.trim(), leftSummaryW) as string[];
+    wrappedNotes.slice(0, 3).forEach((line, idx) => {
+      doc.text(line, tableX, notesStartY + Math.max(6.8, 8.2 * vScale) + idx * smallLineH);
+    });
   } else {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(smallSize);
     doc.setTextColor(100, 116, 139);
     const noteWrap = doc.splitTextToSize(
       'Computer-generated service invoice from AM Designs & Online Service Centre, Punalvasal.',
-      tableW * 0.45
+      leftSummaryW
     ) as string[];
-    doc.text(noteWrap, tableX, notesYStart + 5 * scale);
+    noteWrap.forEach((line, idx) => {
+      doc.text(line, tableX, notesStartY + Math.max(3.6, 4.8 * vScale) + idx * smallLineH);
+    });
   }
 
+  let rightTotalsY = y;
   if (payload.hasPricedItem) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(smallSize * 1.04);
+    doc.setFontSize(smallSize * 1.02);
     doc.setTextColor(71, 85, 105);
-    doc.text('Subtotal', rightHalfX, y + 4 * scale);
+    doc.text('Subtotal', rightSummaryX + 1, rightTotalsY + Math.max(3.0, 3.8 * vScale));
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
-    doc.text(formatPdfRs(payload.subtotal), tableX + tableW, y + 4 * scale, {
+    doc.text(formatPdfRs(payload.subtotal), contentRight - 1, rightTotalsY + Math.max(3.0, 3.8 * vScale), {
       align: 'right',
     });
-    y += 6.2 * scale;
+    rightTotalsY += Math.max(4.0, 5.5 * vScale);
   }
 
   if (payload.totalDiscountOnBill > 0) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(smallSize * 1.04);
+    doc.setFontSize(smallSize * 1.02);
     doc.setTextColor(4, 120, 87);
-    doc.text('Discount / Credits', rightHalfX, y + 4 * scale);
+    doc.text('Discount / Credits', rightSummaryX + 1, rightTotalsY + Math.max(3.0, 3.8 * vScale));
     doc.setFont('helvetica', 'bold');
     doc.text(
       `- ${formatPdfRs(payload.totalDiscountOnBill)}`,
-      tableX + tableW,
-      y + 4 * scale,
+      contentRight - 1,
+      rightTotalsY + Math.max(3.0, 3.8 * vScale),
       { align: 'right' }
     );
-    y += 6.2 * scale;
+    rightTotalsY += Math.max(4.0, 5.5 * vScale);
   }
 
-  y += 2 * scale;
-  const totalBoxH = 15.5 * scale;
+  rightTotalsY += Math.max(1.0, 1.8 * vScale);
   doc.setFillColor(239, 246, 255);
   doc.setDrawColor(147, 197, 253);
-  doc.setLineWidth(0.4);
-  doc.roundedRect(rightHalfX, y, rightHalfW, totalBoxH, 2.2 * scale, 2.2 * scale, 'FD');
+  doc.setLineWidth(0.38);
+  doc.roundedRect(
+    rightSummaryX,
+    rightTotalsY,
+    rightSummaryW,
+    totalBoxH,
+    2.0 * vScale,
+    2.0 * vScale,
+    'FD'
+  );
 
+  const boxPadX = Math.max(2.6, 4.0 * hScale);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallSize * 0.92);
+  doc.setFontSize(microSize);
   doc.setTextColor(30, 64, 175);
-  doc.text('NET PAYABLE', rightHalfX + 4 * scale, y + 6.0 * scale);
+  doc.text('NET PAYABLE', rightSummaryX + boxPadX, rightTotalsY + totalBoxH * 0.38);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(smallSize * 0.92);
+  doc.setFontSize(microSize);
   doc.setTextColor(statusR, statusG, statusB);
-  doc.text(normalizedStatus, rightHalfX + 4 * scale, y + 11.6 * scale);
+  doc.text(normalizedStatus, rightSummaryX + boxPadX, rightTotalsY + totalBoxH * 0.76);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16.5 * scale);
+  doc.setFontSize(Math.max(10.5, 15.5 * fontScale));
   doc.setTextColor(30, 58, 138);
   doc.text(
     payload.hasPricedItem ? formatPdfRs(payload.netPayable) : 'As Quoted',
-    tableX + tableW - 4 * scale,
-    y + 10.4 * scale,
+    contentRight - boxPadX,
+    rightTotalsY + totalBoxH * 0.65,
     { align: 'right' }
   );
 
-  y = Math.max(y + totalBoxH, notesYStart + 20 * scale) + 7 * scale;
+  y = Math.max(rightTotalsY + totalBoxH, notesStartY + Math.max(12, 16 * vScale)) + Math.max(3.0, 5.2 * vScale);
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.35);
-  doc.line(tableX, y, tableX + tableW, y);
-  y += 5.5 * scale;
+  doc.line(contentX, y, contentRight, y);
+  y += Math.max(2.6, 4.5 * vScale);
 
-  // Footer: QR + Thank you + Official Stamp
-  let footerLeftX = tableX;
-  if (payload.showQr && qrDataUrl) {
-    const qrSize = 24 * scale;
-    doc.setDrawColor(191, 219, 254);
-    doc.roundedRect(tableX, y, qrSize + 3 * scale, qrSize + 6.5 * scale, 1.8 * scale, 1.8 * scale, 'D');
-    doc.addImage(qrDataUrl, 'PNG', tableX + 1.5 * scale, y + 1.5 * scale, qrSize, qrSize);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(smallSize * 0.78);
-    doc.setTextColor(30, 58, 138);
-    doc.text('SCAN & PAY UPI', tableX + (qrSize + 3 * scale) / 2, y + qrSize + 5.0 * scale, {
-      align: 'center',
-    });
-    footerLeftX += qrSize + 7.5 * scale;
-  }
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(bodySize + 0.8 * scale);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Thank you for choosing AM', footerLeftX, y + 7.5 * scale);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(smallSize);
-  doc.setTextColor(71, 85, 105);
-  doc.text(
-    'Punalvasal, Thanjavur · Mon-Sat 9:00 AM - 8:30 PM',
-    footerLeftX,
-    y + 13.0 * scale
-  );
-  doc.text(
-    `Support: ${BUSINESS_INFO.phones[0].display} · Email : ${BUSINESS_INFO.email}`,
-    footerLeftX,
-    y + 18.0 * scale
-  );
-
-  // Enlarged Official Shop Seal & Authorized Signature Block on bottom right
-  const stampSize = 35 * scale;
-  const sigWidth = 60 * scale;
-  const sigRightX = tableX + tableW;
+  // ── 5. FOOTER: Bottom-Aligned QR + Wrapped Thank-You + Official Stamp & Signature (zero collision) ──
+  const sigWidth = Math.min(contentW * 0.34, Math.max(30, 56 * hScale));
+  const sigRightX = contentRight;
   const sigLeftX = sigRightX - sigWidth;
   const sigCenterX = sigLeftX + sigWidth / 2;
 
+  const sigLineY = y + stampSize + Math.max(2.0, 3.6 * vScale);
+  const footerBaselineY = sigLineY + Math.max(6.2, 9.2 * vScale);
+
+  // Right Block: Official Stamp + Authorized Signatory
   if (stampDataUrl) {
     doc.addImage(
       stampDataUrl,
       'PNG',
       sigCenterX - stampSize / 2,
-      y - 1 * scale,
+      y,
       stampSize,
       stampSize
     );
   }
 
-  const sigLineY = y + stampSize + 4.5 * scale;
   doc.setDrawColor(71, 85, 105);
-  doc.setLineWidth(0.4);
+  doc.setLineWidth(0.38);
   doc.line(sigLeftX, sigLineY, sigRightX, sigLineY);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(bodySize * 0.96);
+  doc.setFontSize(smallSize * 1.04);
   doc.setTextColor(15, 23, 42);
-  doc.text('Authorized Signatory', sigCenterX, sigLineY + 5.2 * scale, {
+  doc.text('Authorized Signatory', sigCenterX, sigLineY + Math.max(3.2, 4.8 * vScale), {
     align: 'center',
   });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(smallSize * 0.9);
+  doc.setFontSize(microSize);
   doc.setTextColor(71, 85, 105);
-  doc.text('For AM Designs & Online Service Centre', sigCenterX, sigLineY + 9.8 * scale, {
+  const forLines = doc.splitTextToSize(`For ${BUSINESS_INFO.name}`, sigWidth + 4) as string[];
+  doc.text(forLines[0], sigCenterX, sigLineY + Math.max(6.0, 8.8 * vScale), {
     align: 'center',
   });
 
-  // Page size tag quietly at very bottom
+  // Left Block: Conditional UPI QR aligned to same bottom edge
+  let footerTextX = contentX;
+  if (payload.showQr && qrDataUrl) {
+    const qrFrameW = qrSize + Math.max(2.0, 3.0 * hScale);
+    const qrFrameH = qrSize + Math.max(4.5, 6.2 * vScale);
+    const qrTopY = Math.max(y, footerBaselineY - qrFrameH);
+    doc.setDrawColor(191, 219, 254);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(contentX, qrTopY, qrFrameW, qrFrameH, 1.5 * vScale, 1.5 * vScale, 'D');
+    doc.addImage(
+      qrDataUrl,
+      'PNG',
+      contentX + (qrFrameW - qrSize) / 2,
+      qrTopY + Math.max(1.0, 1.4 * vScale),
+      qrSize,
+      qrSize
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(Math.max(5.5, microSize * 0.88));
+    doc.setTextColor(30, 58, 138);
+    doc.text('SCAN & PAY UPI', contentX + qrFrameW / 2, qrTopY + qrFrameH - Math.max(1.2, 1.6 * vScale), {
+      align: 'center',
+    });
+    footerTextX += qrFrameW + Math.max(3.0, 5.5 * hScale);
+  }
+
+  // Middle Text: Wrapped cleanly within remaining space so it NEVER overlaps the signature block
+  const footerTextMaxW = Math.max(24, sigLeftX - footerTextX - Math.max(3.0, 5.0 * hScale));
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(bodySize * 1.0);
+  const tyLines = doc.splitTextToSize('Thank you for choosing AM', footerTextMaxW) as string[];
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(Math.max(6.5, 7.2 * scale));
-  doc.setTextColor(148, 163, 184);
-  doc.text(
-    `Format: ${spec.label} (${spec.dimensionsLabel} · ${effectiveOrientation})`,
-    tableX,
-    heightMm - Math.max(3.5, margin * 0.42)
-  );
+  doc.setFontSize(smallSize * 0.94);
+  const addrLines = doc.splitTextToSize(
+    'Punalvasal, Thanjavur · Mon-Sat 9:00 AM - 8:30 PM',
+    footerTextMaxW
+  ) as string[];
+  const supportLines = doc.splitTextToSize(
+    `Support: ${BUSINESS_INFO.phones[0].display} · Email : ${BUSINESS_INFO.email}`,
+    footerTextMaxW
+  ) as string[];
+
+  const totalTextLinesH =
+    tyLines.length * lineH + addrLines.length * smallLineH + supportLines.length * smallLineH;
+  let textCursorY = Math.max(y + lineH, footerBaselineY - totalTextLinesH + smallLineH * 0.6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(bodySize * 1.0);
+  doc.setTextColor(15, 23, 42);
+  tyLines.forEach((line) => {
+    doc.text(line, footerTextX, textCursorY);
+    textCursorY += lineH;
+  });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(smallSize * 0.94);
+  doc.setTextColor(71, 85, 105);
+  addrLines.forEach((line) => {
+    doc.text(line, footerTextX, textCursorY);
+    textCursorY += smallLineH;
+  });
+  supportLines.forEach((line) => {
+    doc.text(line, footerTextX, textCursorY);
+    textCursorY += smallLineH;
+  });
 
   return doc.output('blob');
 }
@@ -1407,18 +1891,32 @@ export function buildPrintableBillHtmlDocument(
   const qrUrl = escapeHtml(toSafeAssetUrl(payload.qrImageSrc));
   const stampUrl = escapeHtml(toSafeAssetUrl(payload.stampImageSrc));
   const logoUrl = escapeHtml(toSafeAssetUrl(payload.logoImageSrc || DEFAULT_STUDIO_LOGO_SRC));
+  const totalQty = payload.items.reduce((sum, item) => sum + item.qty, 0);
 
-  const rowsHtml = payload.items
+  const sheetRowsHtml = payload.items
     .map((row, idx) => {
       const rateNum = Number.parseFloat(row.rate);
       const validRate = !Number.isNaN(rateNum) && rateNum > 0;
       const lineAmount = validRate ? row.qty * rateNum : 0;
       return `<tr>
-        <td>${String(idx + 1).padStart(2, '0')}</td>
-        <td>${escapeHtml(row.name)}</td>
-        <td style="text-align:center">${row.qty}</td>
-        <td style="text-align:right">${validRate ? `&#8377;${rateNum.toFixed(2)}` : '&mdash;'}</td>
-        <td style="text-align:right;font-weight:700">${validRate ? `&#8377;${lineAmount.toFixed(2)}` : 'As Quoted'}</td>
+        <td style="text-align:center;font-family:monospace;color:#64748b">${String(idx + 1).padStart(2, '0')}</td>
+        <td style="font-weight:500">${escapeHtml(row.name)}</td>
+        <td style="text-align:center;font-variant-numeric:tabular-nums">${row.qty}</td>
+        <td style="text-align:right;font-variant-numeric:tabular-nums">${validRate ? `&#8377;${rateNum.toFixed(2)}` : '&mdash;'}</td>
+        <td style="text-align:right;font-weight:700;font-variant-numeric:tabular-nums">${validRate ? `&#8377;${lineAmount.toFixed(2)}` : 'As Quoted'}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const thermalRowsHtml = payload.items
+    .map((row) => {
+      const rateNum = Number.parseFloat(row.rate);
+      const validRate = !Number.isNaN(rateNum) && rateNum > 0;
+      const lineAmount = validRate ? row.qty * rateNum : 0;
+      return `<tr>
+        <td style="font-weight:500;word-break:break-word">${escapeHtml(row.name)}</td>
+        <td style="text-align:center;font-variant-numeric:tabular-nums">${row.qty}</td>
+        <td style="text-align:right;font-weight:700;font-variant-numeric:tabular-nums">${validRate ? `&#8377;${lineAmount.toFixed(2)}` : 'Quote'}</td>
       </tr>`;
     })
     .join('');
@@ -1434,46 +1932,144 @@ export function buildPrintableBillHtmlDocument(
       )}</option>`
   ).join('');
 
+  // Precompute all (size, orientation) profiles for live switching in the downloaded HTML file
+  const runtimeProfiles: Record<
+    string,
+    {
+      page: string;
+      margin: string;
+      maxW: string;
+      printW: string;
+      minH: string;
+      isThermal: boolean;
+      vars: Record<string, string>;
+    }
+  > = {};
+  for (const s of BILL_PAPER_SIZES) {
+    const orientations: BillPrintOrientation[] = s.supportsLandscape
+      ? ['portrait', 'landscape']
+      : ['portrait'];
+    for (const dir of orientations) {
+      const dim = getEffectivePageDimensions(s.id, dir);
+      const prof = getPrintTypographyProfile(s.id, dim.effectiveOrientation);
+      runtimeProfiles[`${s.id}:${dir}`] = {
+        page: dim.cssPageSize,
+        margin: `${s.marginMm}mm`,
+        maxW: s.category === 'thermal' ? (s.id === 'thermal-58' ? '260px' : '330px') : `${Math.max(dim.previewMaxWidthPx, s.id === 'a6' ? 420 : s.id === 'a5' ? 560 : 790)}px`,
+        printW: s.category === 'thermal' ? (s.id === 'thermal-58' ? '53mm' : '74mm') : '100%',
+        minH: prof.minPageHeightCss,
+        isThermal: prof.isThermal,
+        vars: {
+          '--pad': prof.padPx,
+          '--header-pad': prof.headerPadPx,
+          '--body-gap': prof.bodyGapPx,
+          '--h1': prof.h1Px,
+          '--bill-no': prof.billNoPx,
+          '--body': prof.bodyPx,
+          '--meta': prof.metaPx,
+          '--micro': prof.microPx,
+          '--td-y': prof.tablePadY,
+          '--td-x': prof.tablePadX,
+          '--meta-pad': prof.metaPadPx,
+          '--net-pad': prof.netBoxPadPx,
+          '--total-val': prof.totalValPx,
+          '--logo': prof.logoPx,
+          '--qr': prof.qrPx,
+          '--stamp': prof.stampPx,
+          '--sig-w': prof.sigWidthPx,
+          '--col-idx': prof.colIdxW,
+          '--col-qty': prof.colQtyW,
+          '--col-rate': prof.colRateW,
+          '--col-amt': prof.colAmtW,
+        },
+      };
+    }
+  }
+
+  const initialKey = `${sizeId}:${effectiveOrientation}`;
+  const initialProfile = runtimeProfiles[initialKey] ?? runtimeProfiles['a4:portrait'];
+  const cssVarsDeclaration = Object.entries(initialProfile.vars)
+    .map(([k, v]) => `${k}: ${v};`)
+    .join(' ');
+
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Invoice ${cleanBillNo} (${escapeHtml(spec.label)}) - ${cleanBizName}</title>
+<title>Invoice ${cleanBillNo} - ${cleanBizName}</title>
 <style id="page-rule-style">
   @page { size: ${cssPageSize}; margin: ${spec.marginMm}mm; }
+  @media print {
+    .sheet { width: ${initialProfile.printW}; max-width: ${initialProfile.printW}; min-height: ${p.minPageHeightCss}; }
+  }
 </style>
 <style>
+  :root { ${cssVarsDeclaration} }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #0f172a; background: #f1f5f9; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .toolbar { max-width: 820px; margin: 0 auto 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; }
-  .toolbar select { padding: 7px 10px; border-radius: 7px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: 600; }
+  .toolbar { max-width: 840px; margin: 0 auto 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; }
+  .toolbar select { padding: 7px 10px; border-radius: 7px; border: 1px solid #cbd5e1; font-size: 13px; font-weight: 600; background: #fff; }
   .print-btn { background: #0f172a; color: #fff; border: 0; border-radius: 8px; padding: 9px 18px; font-weight: 700; cursor: pointer; font-size: 13px; }
-  .sheet { margin: 0 auto; background: #fff; border: 1px solid #cbd5e1; border-radius: ${isThermal ? '0' : '12px'}; max-width: ${Math.max(previewMaxWidthPx, isThermal ? 320 : 790)}px; overflow: visible; display: flex; flex-direction: column; }
-  .bar { height: 7px; background: linear-gradient(90deg, #1d4ed8, #4f46e5, #f59e0b); }
-  .pad { padding: ${p.padPx}; display: flex; flex-direction: column; flex: 1 1 auto; }
-  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 14px; }
-  .logo { width: ${p.logoPx}; height: ${p.logoPx}; object-fit: contain; background: transparent; display: block; flex-shrink: 0; }
-  h1 { margin: 0; font-size: ${p.h1Px}; line-height: 1.18; }
-  .bill-no { font-family: monospace; font-weight: 800; font-size: ${p.billNoPx}; margin-top: 3px; }
-  .muted { color: #475569; font-size: ${p.metaPx}; margin: 3px 0 0; }
-  .meta { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; margin: 14px 0; font-size: ${p.bodyPx}; }
-  table { width: 100%; border-collapse: collapse; font-size: ${p.bodyPx}; }
-  th { background: #0f172a; color: #fff; padding: ${p.tablePadY} ${p.tablePadX}; text-align: left; font-size: ${p.metaPx}; }
-  td { padding: ${p.tablePadY} ${p.tablePadX}; border-bottom: 1px solid #e2e8f0; }
-  .bottom-block { margin-top: auto; padding-top: 16px; }
-  .total-box { margin-top: 12px; border: 1.5px solid #93c5fd; background: #eff6ff; border-radius: 10px; padding: 13px 16px; display: flex; justify-content: space-between; align-items: center; }
-  .total-val { font-size: ${p.totalValPx}; font-weight: 800; color: #1e3a8a; font-variant-numeric: tabular-nums; }
-  .footer { margin-top: 18px; padding-top: 14px; border-top: 1.5px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; font-size: ${p.metaPx}; }
-  .qr { width: ${p.qrPx}; height: ${p.qrPx}; object-fit: contain; border: 1px solid #bfdbfe; border-radius: 8px; padding: 5px; background: #fff; }
-  .stamp { width: ${p.stampPx}; height: ${p.stampPx}; object-fit: contain; display: block; margin: 0 auto 8px; }
-  .sig-block { text-align: center; min-width: ${p.sigWidthPx}; }
-  .sig-line { border-top: 1.5px solid #334155; padding-top: 6px; font-weight: 800; font-size: ${p.bodyPx}; color: #0f172a; }
-  .sig-sub { font-size: ${p.microPx}; color: #475569; margin-top: 2px; }
+  .sheet { margin: 0 auto; background: #fff; border: 1px solid #cbd5e1; border-radius: ${isThermal ? '0' : '12px'}; max-width: ${initialProfile.maxW}; overflow: visible; display: flex; flex-direction: column; font-size: var(--body); line-height: 1.4; }
+  .bar { height: 7px; background: linear-gradient(90deg, #1d4ed8, #4f46e5, #f59e0b); flex-shrink: 0; }
+
+  /* Sheet Mode Layout */
+  .sheet-view { display: flex; flex-direction: column; flex: 1 1 auto; }
+  .thermal-view { display: none; padding: var(--pad); }
+  .sheet.is-thermal { border: 1px dashed #94a3b8; border-radius: 0; }
+  .sheet.is-thermal .sheet-view { display: none; }
+  .sheet.is-thermal .thermal-view { display: block; }
+
+  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: nowrap; border-bottom: 1.5px solid #cbd5e1; padding: var(--header-pad); background: linear-gradient(135deg, #f8fafc, #ffffff 55%, #eff6ff); }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
+  .invoice-col { text-align: right; flex-shrink: 0; white-space: nowrap; }
+  .logo { width: var(--logo); height: var(--logo); object-fit: contain; background: transparent; display: block; flex-shrink: 0; }
+  h1 { margin: 0; font-size: var(--h1); line-height: 1.18; }
+  .bill-no { font-family: monospace; font-weight: 800; font-size: var(--bill-no); margin-top: 2px; }
+  .muted { color: #475569; font-size: var(--meta); margin: 2px 0 0; line-height: 1.35; }
+  .micro { font-size: var(--micro); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; }
+  .pad { padding: var(--pad); display: flex; flex-direction: column; flex: 1 1 auto; gap: var(--body-gap); }
+  .meta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: var(--meta-pad); font-size: var(--body); }
+  .table-wrap { border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; }
+  table.sheet-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--body); }
+  table.sheet-table th { background: #0f172a; color: #fff; padding: var(--td-y) var(--td-x); text-align: left; font-size: var(--meta); }
+  table.sheet-table td { padding: var(--td-y) var(--td-x); border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+  table.sheet-table tbody tr:nth-child(even) { background: #f8fafc; }
+  table.sheet-table th:nth-child(1), table.sheet-table td:nth-child(1) { width: var(--col-idx); white-space: nowrap; }
+  table.sheet-table th:nth-child(2), table.sheet-table td:nth-child(2) { width: auto; word-break: break-word; }
+  table.sheet-table th:nth-child(3), table.sheet-table td:nth-child(3) { width: var(--col-qty); white-space: nowrap; }
+  table.sheet-table th:nth-child(4), table.sheet-table td:nth-child(4) { width: var(--col-rate); white-space: nowrap; }
+  table.sheet-table th:nth-child(5), table.sheet-table td:nth-child(5) { width: var(--col-amt); white-space: nowrap; }
+  .bottom-block { margin-top: auto; display: flex; flex-direction: column; gap: var(--body-gap); }
+  .summary-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 14px; }
+  .total-box { border: 1.5px solid #93c5fd; background: #eff6ff; border-radius: 10px; padding: var(--net-pad); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .total-val { font-size: var(--total-val); font-weight: 800; color: #1e3a8a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .footer { padding-top: 12px; border-top: 1.5px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: nowrap; font-size: var(--meta); }
+  .footer-left { display: flex; align-items: flex-end; gap: 12px; min-width: 0; flex: 1 1 auto; }
+  .qr-card { display: inline-flex; flex-direction: column; align-items: center; border: 1px solid #bfdbfe; border-radius: 8px; padding: 4px; background: #fff; flex-shrink: 0; }
+  .qr { width: var(--qr); height: var(--qr); object-fit: contain; display: block; }
+  .stamp { width: var(--stamp); height: var(--stamp); object-fit: contain; display: block; margin: 0 auto 6px; }
+  .sig-block { text-align: center; min-width: var(--sig-w); flex-shrink: 0; }
+  .sig-line { border-top: 1.5px solid #334155; padding-top: 5px; font-weight: 800; font-size: var(--meta); color: #0f172a; }
+  .sig-sub { font-size: var(--micro); color: #475569; margin-top: 2px; }
+
+  /* Dedicated Thermal Mode Layout */
+  .t-center { text-align: center; }
+  .t-sep { border: 0; border-top: 1px dashed #94a3b8; margin: 8px 0; }
+  .t-kv { display: flex; justify-content: space-between; gap: 8px; font-size: var(--meta); margin: 2px 0; }
+  table.t-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--body); }
+  table.t-table th { text-align: left; padding: var(--td-y) var(--td-x); border-bottom: 1px dashed #94a3b8; font-size: var(--meta); color: #334155; }
+  table.t-table td { padding: var(--td-y) var(--td-x); border-bottom: 1px dotted #cbd5e1; vertical-align: top; }
+  table.t-table th:nth-child(2), table.t-table td:nth-child(2) { width: var(--col-qty); text-align: center; white-space: nowrap; }
+  table.t-table th:nth-child(3), table.t-table td:nth-child(3) { width: var(--col-amt); text-align: right; white-space: nowrap; }
+  .t-net { display: flex; justify-content: space-between; align-items: center; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; padding: var(--net-pad); margin: 8px 0; font-weight: 800; color: #1e3a8a; }
+
   @media print {
     body { background: #fff; padding: 0; }
     .toolbar { display: none !important; }
-    .sheet { border: 1px solid #cbd5e1; max-width: 100%; width: 100%; min-height: ${p.minPageHeightCss}; border-radius: 0; }
+    .sheet { border: 1px solid #cbd5e1; border-radius: 0; margin: 0 auto; }
+    .sheet.is-thermal { border: 1px dashed #94a3b8; }
   }
 </style>
 </head>
@@ -1482,107 +2078,182 @@ export function buildPrintableBillHtmlDocument(
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <label for="paperSizeSelect" style="font-size:13px;font-weight:700">Paper Size:</label>
       <select id="paperSizeSelect">${sizeOptionsHtml}</select>
+      <select id="orientationSelect" aria-label="Page Orientation">
+        <option value="portrait" ${effectiveOrientation === 'portrait' ? 'selected' : ''}>Portrait</option>
+        <option value="landscape" ${effectiveOrientation === 'landscape' ? 'selected' : ''}>Landscape</option>
+      </select>
     </div>
     <button type="button" class="print-btn" onclick="window.print()">Print / Save as PDF</button>
   </div>
-  <div id="invoiceSheet" class="sheet">
+
+  <div id="invoiceSheet" class="sheet ${isThermal ? 'is-thermal' : ''}">
     <div class="bar"></div>
-    <div class="pad">
+
+    <!-- Sheet Invoice View (A3, A4, A5, A6, Letter, Legal) -->
+    <div class="sheet-view">
       <div class="header">
-        <div style="display:flex;align-items:center;gap:14px;">
+        <div class="brand">
           <img class="logo" src="${logoUrl}" alt="AM Logo" />
-          <div>
+          <div style="min-width:0">
             <h1>${cleanBizName}</h1>
             <p class="muted">${cleanBizLoc}</p>
-            <p class="muted">Ph: ${cleanPhones} &middot; ${cleanEmail}</p>
+            <p class="muted">Ph: ${cleanPhones} &middot; <span style="color:#1e40af;font-weight:600">${cleanEmail}</span></p>
           </div>
         </div>
-        <div style="text-align:right">
-          <div style="font-size:${p.microPx};font-weight:800;color:#1d4ed8;text-transform:uppercase;letter-spacing:0.08em">Service Invoice</div>
+        <div class="invoice-col">
+          <div class="micro" style="color:#1d4ed8">Service Invoice</div>
           <div class="bill-no">${cleanBillNo}</div>
           <div class="muted">${cleanDate}</div>
-          <div style="display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;font-size:${p.microPx};font-weight:800;${statusBadgeColor}">${cleanPayStatus}</div>
+          <div style="display:inline-block;margin-top:5px;padding:2px 9px;border-radius:999px;font-size:var(--micro);font-weight:800;${statusBadgeColor}">${cleanPayStatus}</div>
         </div>
       </div>
 
-      <div class="meta">
-        <div>
-          <div style="font-size:${p.microPx};font-weight:700;color:#64748b;text-transform:uppercase">Billed To</div>
-          <div style="font-weight:800;font-size:1.12em;margin-top:3px">${cleanCustomer}</div>
-          <div class="muted">Mobile: ${cleanPhone}</div>
-        </div>
-        <div style="text-align:right">
-          <div style="font-size:${p.microPx};font-weight:700;color:#64748b;text-transform:uppercase">Payment Info</div>
-          <div style="font-weight:700;margin-top:3px">${cleanPayMode}</div>
-          ${payload.showQr ? `<div class="muted">UPI: ${escapeHtml(payload.upiId)}</div>` : ''}
-        </div>
-      </div>
-
-      <table>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Service Particulars</th>
-            <th style="text-align:center">Qty</th>
-            <th style="text-align:right">Rate</th>
-            <th style="text-align:right">Amount</th>
-          </tr>
-        </thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
-
-      <div class="bottom-block">
-        ${payload.totalDiscountOnBill > 0 ? `<p class="muted" style="text-align:right;margin-top:10px;color:#047857;font-weight:700">Discount / Credits: - &#8377;${payload.totalDiscountOnBill.toFixed(2)}</p>` : ''}
-        ${cleanNotes ? `<p class="muted" style="margin-top:10px"><strong>Ref:</strong> ${cleanNotes}</p>` : ''}
-
-        <div class="total-box">
-          <div>
-            <div style="font-size:${p.microPx};font-weight:800;color:#1e40af;text-transform:uppercase">Net Payable</div>
-            <div class="muted" style="font-weight:700">${cleanPayStatus}</div>
+      <div class="pad">
+        <div class="meta">
+          <div style="min-width:0">
+            <div class="micro">Billed To</div>
+            <div style="font-weight:800;font-size:1.08em;margin-top:2px;word-break:break-word">${cleanCustomer}</div>
+            <div class="muted">Mobile: ${cleanPhone}</div>
           </div>
-          <div class="total-val">${totalText}</div>
+          <div style="text-align:right;min-width:0">
+            <div class="micro">Payment Info</div>
+            <div style="font-weight:700;margin-top:2px">${cleanPayMode}</div>
+            ${payload.showQr ? `<div class="muted" style="font-family:monospace">UPI: ${escapeHtml(payload.upiId)}</div>` : ''}
+            <div class="muted">Items: ${payload.items.length} &middot; Qty: ${totalQty}</div>
+          </div>
         </div>
 
-        <div class="footer">
-          <div style="display:flex;align-items:flex-end;gap:14px">
-            ${payload.showQr ? `<img class="qr" src="${qrUrl}" alt="UPI QR" />` : ''}
+        <div class="table-wrap">
+          <table class="sheet-table">
+            <thead>
+              <tr>
+                <th style="text-align:center">#</th>
+                <th>Service Particulars</th>
+                <th style="text-align:center">Qty</th>
+                <th style="text-align:right">Rate</th>
+                <th style="text-align:right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>${sheetRowsHtml}</tbody>
+          </table>
+        </div>
+
+        <div class="bottom-block">
+          <div class="summary-grid">
+            <div style="min-width:0">
+              ${
+                cleanNotes
+                  ? `<div style="border:1px solid #cbd5e1;background:#f8fafc;border-radius:8px;padding:8px 10px;font-size:var(--meta)"><span class="micro">Ref: </span><strong>${cleanNotes}</strong></div>`
+                  : `<p class="muted">Computer-generated receipt &middot; ${cleanBizName}, Punalvasal.</p>`
+              }
+            </div>
             <div>
-              <strong style="font-size:1.12em">Thank you for choosing AM</strong>
-              <div class="muted">Punalvasal, Thanjavur &middot; ${cleanEmail}</div>
+              ${payload.totalDiscountOnBill > 0 ? `<div class="muted" style="text-align:right;margin-bottom:6px;color:#047857;font-weight:700">Discount / Credits: - &#8377;${payload.totalDiscountOnBill.toFixed(2)}</div>` : ''}
+              <div class="total-box">
+                <div>
+                  <div class="micro" style="color:#1e40af">Net Payable</div>
+                  <div class="muted" style="font-weight:700">${cleanPayStatus}</div>
+                </div>
+                <div class="total-val">${totalText}</div>
+              </div>
             </div>
           </div>
-          <div class="sig-block">
-            <img class="stamp" src="${stampUrl}" alt="Official Shop Seal" />
-            <div class="sig-line">Authorized Signatory</div>
-            <div class="sig-sub">For ${cleanBizName}</div>
+
+          <div class="footer">
+            <div class="footer-left">
+              ${
+                payload.showQr
+                  ? `<div class="qr-card"><img class="qr" src="${qrUrl}" alt="UPI QR" /><span class="micro" style="color:#1e3a8a;margin-top:2px">Scan &amp; Pay</span></div>`
+                  : ''
+              }
+              <div style="min-width:0">
+                <strong style="font-size:1.06em;display:block">Thank you for choosing AM</strong>
+                <div class="muted">Punalvasal, Thanjavur &middot; Mon&ndash;Sat 9:00 AM &ndash; 8:30 PM</div>
+                <div class="muted">Support: ${escapeHtml(BUSINESS_INFO.phones[0].display)} &middot; ${cleanEmail}</div>
+              </div>
+            </div>
+            <div class="sig-block">
+              <img class="stamp" src="${stampUrl}" alt="Official Shop Seal" />
+              <div class="sig-line">Authorized Signatory</div>
+              <div class="sig-sub">For ${cleanBizName}</div>
+            </div>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- Dedicated Centered Thermal Receipt View (80mm & 58mm) -->
+    <div class="thermal-view">
+      <div class="t-center">
+        <img class="logo" src="${logoUrl}" alt="AM Logo" style="margin:0 auto 4px" />
+        <h1>${cleanBizName}</h1>
+        <p class="muted">${cleanBizLoc}</p>
+        <p class="muted" style="font-weight:700;color:#1e293b">Ph: ${cleanPhones}</p>
+      </div>
+      <hr class="t-sep" />
+      <div class="t-kv"><span style="color:#64748b">Bill No:</span><strong style="font-family:monospace">${cleanBillNo}</strong></div>
+      <div class="t-kv"><span style="color:#64748b">Date:</span><span>${cleanDate}</span></div>
+      <div class="t-kv"><span style="color:#64748b">Customer:</span><strong>${cleanCustomer}</strong></div>
+      ${payload.customerPhone ? `<div class="t-kv"><span style="color:#64748b">Mobile:</span><span>${cleanPhone}</span></div>` : ''}
+      <div class="t-kv"><span style="color:#64748b">Status:</span><strong>${cleanPayMode.split(' ')[0]} &middot; ${cleanPayStatus}</strong></div>
+      <hr class="t-sep" />
+      <table class="t-table">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th style="text-align:center">Qty</th>
+            <th style="text-align:right">Amt</th>
+          </tr>
+        </thead>
+        <tbody>${thermalRowsHtml}</tbody>
+      </table>
+      <hr class="t-sep" />
+      ${payload.totalDiscountOnBill > 0 ? `<div class="t-kv" style="color:#047857;font-weight:700"><span>Discount</span><span>- &#8377;${payload.totalDiscountOnBill.toFixed(2)}</span></div>` : ''}
+      <div class="t-net">
+        <span>NET TOTAL</span>
+        <span class="total-val">${totalText}</span>
+      </div>
+      ${cleanNotes ? `<p class="muted"><strong>Ref:</strong> ${cleanNotes}</p>` : ''}
+      <hr class="t-sep" />
+      <div class="t-center" style="padding-top:4px">
+        ${
+          payload.showQr
+            ? `<div class="qr-card" style="margin-bottom:8px"><img class="qr" src="${qrUrl}" alt="UPI QR" /><span class="micro" style="color:#1e3a8a;margin-top:2px">Scan &amp; Pay UPI</span></div>`
+            : ''
+        }
+        <img class="stamp" src="${stampUrl}" alt="Official Shop Seal" />
+        <div class="sig-line" style="width:var(--sig-w);margin:0 auto">Authorized Signatory</div>
+        <p style="font-weight:700;font-size:var(--meta);margin:6px 0 2px">Thank you for choosing AM</p>
+        <p class="muted">${cleanEmail}</p>
+      </div>
+    </div>
   </div>
+
   <script>
     (function() {
-      var map = {
-        a4: { page: 'A4 portrait', margin: '9mm', max: '800px', minH: '274mm', zoom: '1' },
-        a5: { page: 'A5 portrait', margin: '7mm', max: '560px', minH: '192mm', zoom: '0.88' },
-        a3: { page: 'A3 portrait', margin: '12mm', max: '1080px', minH: '390mm', zoom: '1.28' },
-        a6: { page: '105mm 148mm', margin: '4.5mm', max: '400px', minH: '136mm', zoom: '0.74' },
-        letter: { page: 'letter portrait', margin: '9mm', max: '800px', minH: '257mm', zoom: '1' },
-        legal: { page: 'legal portrait', margin: '9mm', max: '800px', minH: '332mm', zoom: '1.03' },
-        'thermal-80': { page: '80mm auto', margin: '3mm', max: '320px', minH: 'auto', zoom: '0.86' },
-        'thermal-58': { page: '58mm auto', margin: '2.5mm', max: '250px', minH: 'auto', zoom: '0.75' }
-      };
+      var profiles = ${JSON.stringify(runtimeProfiles)};
       var sel = document.getElementById('paperSizeSelect');
+      var ori = document.getElementById('orientationSelect');
       var rule = document.getElementById('page-rule-style');
       var sheet = document.getElementById('invoiceSheet');
-      if (sel && rule && sheet) {
-        sel.addEventListener('change', function() {
-          var cfg = map[sel.value] || map.a4;
-          rule.textContent = '@page { size: ' + cfg.page + '; margin: ' + cfg.margin + '; } @media print { .sheet { min-height: ' + cfg.minH + '; } }';
-          sheet.style.maxWidth = cfg.max;
-          sheet.style.fontSize = cfg.zoom + 'em';
+      function applyLayout() {
+        if (!sel || !ori || !rule || !sheet) return;
+        var size = sel.value;
+        var isRoll = size === 'thermal-80' || size === 'thermal-58';
+        ori.disabled = isRoll;
+        if (isRoll) ori.value = 'portrait';
+        var key = size + ':' + (isRoll ? 'portrait' : ori.value);
+        var cfg = profiles[key] || profiles['a4:portrait'];
+        rule.textContent = '@page { size: ' + cfg.page + '; margin: ' + cfg.margin + '; } @media print { .sheet { width: ' + cfg.printW + '; max-width: ' + cfg.printW + '; min-height: ' + cfg.minH + '; } }';
+        sheet.style.maxWidth = cfg.maxW;
+        sheet.classList.toggle('is-thermal', !!cfg.isThermal);
+        Object.keys(cfg.vars).forEach(function(k) {
+          document.documentElement.style.setProperty(k, cfg.vars[k]);
         });
       }
+      if (sel) sel.addEventListener('change', applyLayout);
+      if (ori) ori.addEventListener('change', applyLayout);
+      applyLayout();
     })();
   </script>
 </body>

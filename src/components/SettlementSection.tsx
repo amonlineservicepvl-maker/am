@@ -264,6 +264,37 @@ export function SettlementSection() {
     [selectedDate, sales, expenses, dailyMap]
   );
 
+  // Automatic debounced Firebase Cloud sync (2s) for Daily Settlement Closing — skips no-op writes
+  useEffect(() => {
+    if (!isAdmin || !isFirebaseShopOwner || loadingData) return;
+    const existingStored = dailyMap[selectedDate];
+    const hasDayActivity =
+      dailySummary.todaySales > 0 ||
+      dailySummary.todayExpenses > 0 ||
+      dailySummary.openingBalanceOverridden ||
+      Boolean(existingStored);
+    if (!hasDayActivity) return;
+
+    const alreadySynced =
+      Boolean(existingStored) &&
+      round2(existingStored.openingBalance) === round2(dailySummary.previousClosingBalance) &&
+      round2(existingStored.totalSales) === round2(dailySummary.todaySales) &&
+      round2(existingStored.totalExpenses) === round2(dailySummary.todayExpenses) &&
+      round2(existingStored.closingBalance) === round2(dailySummary.todayClosingBalance) &&
+      existingStored.openingBalanceOverridden === dailySummary.openingBalanceOverridden &&
+      (existingStored.overrideReason ?? '') === (dailySummary.overrideReason ?? '');
+    if (alreadySynced) return;
+
+    const timer = window.setTimeout(() => {
+      if (saveLockRef.current) return;
+      void saveDailySettlementSnapshot(dailySummary).catch(() => {
+        // Non-blocking auto-sync; manual Save Daily Closing button remains available
+      });
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [isAdmin, isFirebaseShopOwner, loadingData, selectedDate, dailySummary, dailyMap]);
+
   const recentDailyHistory = useMemo(() => {
     const chain = computeDailySettlementChain(sales, expenses, dailyMap, [selectedDate]);
     return Object.values(chain)

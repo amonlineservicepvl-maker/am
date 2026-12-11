@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type User } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+  type User,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -35,6 +41,9 @@ function createFirestoreInstance(): Firestore {
 export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 if (typeof window !== 'undefined') {
+  void setPersistence(auth, browserLocalPersistence).catch(() => {
+    // Fallback to default persistence if browser blocks IndexedDB/localStorage
+  });
   try {
     auth.useDeviceLanguage();
   } catch {
@@ -43,6 +52,10 @@ if (typeof window !== 'undefined') {
 }
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Dedicated owner provider that hints the verified Shop Owner email for frictionless cloud sync
+export const ownerGoogleProvider = new GoogleAuthProvider();
+ownerGoogleProvider.setCustomParameters({ login_hint: SHOP_OWNER_EMAIL });
 
 export function isShopOwnerUser(user: User | null): boolean {
   if (!user) return false;

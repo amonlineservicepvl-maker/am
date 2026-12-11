@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   UserCheck,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useShopAuth } from '../context/ShopAuthContext';
 import {
   ALLOWED_PAPER_SIZES,
@@ -60,16 +60,42 @@ export function AdminSettingsSection({
   const [form, setForm] = useState<AdminSettingsRecord>(() =>
     getDefaultAdminSettings(shopAdminUsername || 'amabi2000')
   );
+  const lastSyncedSettingsRef = useRef<string | null>(null);
+  const serializeSettingsPayload = (rec: AdminSettingsRecord): string =>
+    JSON.stringify({
+      adminUsername: rec.adminUsername.trim(),
+      adminFullName: rec.adminFullName.trim(),
+      adminTitle: rec.adminTitle.trim(),
+      adminEmail: rec.adminEmail.trim(),
+      adminPhone: rec.adminPhone.trim(),
+      businessName: rec.businessName.trim(),
+      businessShortName: rec.businessShortName.trim(),
+      businessLocation: rec.businessLocation.trim(),
+      primaryPhone: rec.primaryPhone.trim(),
+      secondaryPhone: rec.secondaryPhone.trim(),
+      businessEmail: rec.businessEmail.trim(),
+      upiId: rec.upiId.trim(),
+      gstNumber: rec.gstNumber.trim(),
+      defaultGstRate: Number(rec.defaultGstRate) || 0,
+      defaultPaperSize: rec.defaultPaperSize,
+      defaultPaymentMode: rec.defaultPaymentMode,
+      autoSmsAfterBill: rec.autoSmsAfterBill,
+      dailyBackupReminderEnabled: rec.dailyBackupReminderEnabled,
+      invoiceFooterNote: rec.invoiceFooterNote.trim(),
+      serviceDefaultCategory: rec.serviceDefaultCategory,
+    });
 
   useEffect(() => {
     if (!isAdmin || !isFirebaseShopOwner) return;
     setLoadingCloud(true);
     const unsub = subscribeToAdminSettingsFirestore(
       (record, existsInCloud) => {
-        setForm({
+        const nextRecord = {
           ...record,
           adminUsername: record.adminUsername || shopAdminUsername || 'amabi2000',
-        });
+        };
+        lastSyncedSettingsRef.current = serializeSettingsPayload(nextRecord);
+        setForm(nextRecord);
         setCloudRecordExists(existsInCloud);
         setLoadingCloud(false);
       },
@@ -83,6 +109,49 @@ export function AdminSettingsSection({
     );
     return () => unsub();
   }, [isAdmin, isFirebaseShopOwner, shopAdminUsername]);
+
+  // Automatic debounced Firebase Cloud sync (2s) whenever Admin modifies settings
+  useEffect(() => {
+    if (!isAdmin || !isFirebaseShopOwner || loadingCloud || saving) return;
+    if (lastSyncedSettingsRef.current === null) return;
+    if (form.adminUsername.trim().length < 2 || form.businessName.trim().length < 2) return;
+    const currentHash = serializeSettingsPayload(form);
+    if (currentHash === lastSyncedSettingsRef.current) return;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const saved = await saveAdminSettingsInFirestore({
+          adminUsername: form.adminUsername,
+          adminFullName: form.adminFullName,
+          adminTitle: form.adminTitle,
+          adminEmail: form.adminEmail,
+          adminPhone: form.adminPhone,
+          businessName: form.businessName,
+          businessShortName: form.businessShortName,
+          businessLocation: form.businessLocation,
+          primaryPhone: form.primaryPhone,
+          secondaryPhone: form.secondaryPhone,
+          businessEmail: form.businessEmail,
+          upiId: form.upiId,
+          gstNumber: form.gstNumber,
+          defaultGstRate: Number(form.defaultGstRate) || 0,
+          defaultPaperSize: form.defaultPaperSize,
+          defaultPaymentMode: form.defaultPaymentMode,
+          autoSmsAfterBill: form.autoSmsAfterBill,
+          dailyBackupReminderEnabled: form.dailyBackupReminderEnabled,
+          invoiceFooterNote: form.invoiceFooterNote,
+          serviceDefaultCategory: form.serviceDefaultCategory,
+        });
+        lastSyncedSettingsRef.current = serializeSettingsPayload(saved);
+        setCloudRecordExists(true);
+        setFeedback(`Auto-synced permanently to Firebase Cloud at ${saved.updatedAt}.`);
+      } catch {
+        // Non-blocking auto-sync; manual Save button remains available
+      }
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [isAdmin, isFirebaseShopOwner, loadingCloud, saving, form]);
 
   if (!isAdmin) return null;
 
@@ -138,6 +207,7 @@ export function AdminSettingsSection({
         invoiceFooterNote: form.invoiceFooterNote,
         serviceDefaultCategory: form.serviceDefaultCategory,
       });
+      lastSyncedSettingsRef.current = serializeSettingsPayload(saved);
       setForm(saved);
       setCloudRecordExists(true);
       setFeedback(

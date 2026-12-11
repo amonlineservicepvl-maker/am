@@ -25,6 +25,7 @@ import {
   auth,
   googleProvider,
   isShopOwnerUser,
+  ownerGoogleProvider,
   SHOP_OWNER_EMAIL,
 } from '../firebase';
 import { apiUrl, getConfiguredApiBaseUrl } from '../utils/apiBase';
@@ -1398,7 +1399,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       if (auth.currentUser && isShopOwnerUser(auth.currentUser)) {
         return true;
       }
-      const credential = await signInWithPopup(auth, googleProvider);
+      const credential = await signInWithPopup(auth, ownerGoogleProvider);
       const signedInUser = credential.user;
       if (!isShopOwnerUser(signedInUser)) {
         setAuthError(
@@ -1406,6 +1407,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         );
         return false;
       }
+      setUser(signedInUser);
       return true;
     } catch (error) {
       const code =
@@ -1842,9 +1844,9 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
-      // Secure username-to-Firebase-Auth mapping: if Firebase Email/Password is enabled
-      // for the mapped Shop Owner email with matching credentials, attach the Firebase session
-      // automatically in the background without blocking Admin login.
+      // Automatic Firebase Cloud Sync attach right on Admin login:
+      // 1) Try Firebase Email/Password mapping first
+      // 2) If unavailable, seamlessly connect via ownerGoogleProvider (pre-hinted to SHOP_OWNER_EMAIL)
       const mappedOwnerEmail = (data.firebaseOwnerEmail || SHOP_OWNER_EMAIL)
         .trim()
         .toLowerCase();
@@ -1852,16 +1854,26 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         mappedOwnerEmail === SHOP_OWNER_EMAIL &&
         (!auth.currentUser || !isShopOwnerUser(auth.currentUser))
       ) {
-        void signInWithEmailAndPassword(auth, mappedOwnerEmail, password)
-          .then((cred) => {
-            if (cred.user && isShopOwnerUser(cred.user)) {
-              setUser(cred.user);
+        let firebaseConnected = false;
+        try {
+          const cred = await signInWithEmailAndPassword(auth, mappedOwnerEmail, password);
+          if (cred.user && isShopOwnerUser(cred.user)) {
+            setUser(cred.user);
+            firebaseConnected = true;
+          }
+        } catch {
+          // Email/Password may not be enabled for the Google-based owner account; fall back automatically
+        }
+        if (!firebaseConnected) {
+          try {
+            const googleCred = await signInWithPopup(auth, ownerGoogleProvider);
+            if (googleCred.user && isShopOwnerUser(googleCred.user)) {
+              setUser(googleCred.user);
             }
-          })
-          .catch(() => {
-            // Non-fatal: server-verified Admin Portal session is active; Firebase Cloud Sync
-            // can also be linked anytime inside the Admin Portal if Email/Password isn't enabled.
-          });
+          } catch {
+            // Non-fatal: Admin Portal login succeeds; Cloud Sync banner remains available if popup was closed
+          }
+        }
       }
 
       completePasswordShopLogin(
