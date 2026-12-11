@@ -331,7 +331,6 @@
   }
 
   #printable-bill-sheet {
-    display: block !important;
     width: 100% !important;
     max-width: 100% !important;
     margin: 0 auto !important;
@@ -349,23 +348,23 @@
 
   #printable-bill-sheet.thermal-receipt,
   #printable-bill-sheet.thermal-receipt-80 {
-    width: 74mm !important;
-    max-width: 74mm !important;
+    width: 74mm;
+    max-width: 74mm;
     margin: 0 auto !important;
     overflow: visible !important;
     border: 1px dashed #94a3b8 !important;
     border-radius: 0 !important;
-    font-size: 11px !important;
+    font-size: 12.5px;
   }
 
   #printable-bill-sheet.thermal-receipt-58 {
-    width: 52mm !important;
-    max-width: 52mm !important;
+    width: 53mm;
+    max-width: 53mm;
     margin: 0 auto !important;
     overflow: visible !important;
     border: 1px dashed #94a3b8 !important;
     border-radius: 0 !important;
-    font-size: 9.5px !important;
+    font-size: 10.8px;
   }
 }
 

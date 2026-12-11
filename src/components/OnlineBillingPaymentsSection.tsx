@@ -1864,6 +1864,16 @@ export function OnlineBillingPaymentsSection({
     setPrintModalOpen(true);
   };
 
+  useEffect(() => {
+    injectDynamicPrintPageStyle(paperSize, printOrientation);
+  }, [paperSize, printOrientation]);
+
+  useEffect(() => {
+    return () => {
+      removeDynamicPrintPageStyle();
+    };
+  }, []);
+
   const handlePrintBill = () => {
     if (!validateBeforeSave(false)) return;
     setPrintBlockedNotice(false);
@@ -1873,11 +1883,7 @@ export function OnlineBillingPaymentsSection({
     const onBeforePrint = () => {
       dialogTriggered = true;
     };
-    const onAfterPrint = () => {
-      window.setTimeout(() => removeDynamicPrintPageStyle(), 500);
-    };
     window.addEventListener('beforeprint', onBeforePrint, { once: true });
-    window.addEventListener('afterprint', onAfterPrint, { once: true });
 
     try {
       window.print();
@@ -3195,7 +3201,7 @@ export function OnlineBillingPaymentsSection({
           </div>
 
           {/* RIGHT COLUMN: Paper Selector + Live Invoice Preview + Always-Visible Print/PDF/Share Bar */}
-          <div className="flex flex-col lg:col-span-6 lg:h-full lg:overflow-hidden print:h-auto print:overflow-visible">
+          <div className="flex flex-col lg:col-span-6 lg:h-full lg:overflow-hidden print:block print:w-full print:h-auto print:overflow-visible">
             {/* Slim Paper Size Bar */}
             <div className="shrink-0 glass-apple flex flex-wrap items-center justify-between gap-1.5 rounded-2xl px-2.5 py-1.5 shadow-2xs print:hidden">
               <div
@@ -3250,7 +3256,7 @@ export function OnlineBillingPaymentsSection({
             </div>
 
             {/* Viewport-Fitted Live Invoice Preview */}
-            <div className="mt-2 flex-1 min-h-0 overflow-y-auto pr-0.5 print:mt-0 print:overflow-visible">
+            <div className="mt-2 flex-1 min-h-0 overflow-y-auto pr-0.5 print:mt-0 print:pr-0 print:overflow-visible">
               <div
                 id="printable-bill-sheet"
                 className={`mx-auto w-full overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm print:overflow-visible print:rounded-none print:shadow-none ${
@@ -3273,24 +3279,24 @@ export function OnlineBillingPaymentsSection({
 
                 {isThermalLayout ? (
                   /* Compact Thermal Slip Layout */
-                  <div className="p-3.5 text-slate-900">
+                  <div className="bill-thermal-body p-3.5 text-slate-900">
                     <div className="border-b border-dashed border-slate-400 pb-2 text-center">
                       <img
                         src={STUDIO_LOGO_IMAGE}
                         alt="AM Designs & Online Service Centre Logo"
                         referrerPolicy="no-referrer"
-                        className="mx-auto mb-1 h-11 w-11 object-contain bg-transparent"
+                        className="bill-logo-img mx-auto mb-1 h-11 w-11 object-contain bg-transparent"
                       />
-                      <h3 className="font-display text-sm font-bold tracking-tight text-slate-950">
+                      <h3 className="bill-shop-title font-display text-sm font-bold tracking-tight text-slate-950">
                         {BUSINESS_INFO.name}
                       </h3>
-                      <p className="mt-0.5 text-[10px] text-slate-600">{BUSINESS_INFO.location}</p>
-                      <p className="mt-0.5 text-[10px] font-semibold tabular-nums text-slate-800">
+                      <p className="bill-meta-text mt-0.5 text-[10px] text-slate-600">{BUSINESS_INFO.location}</p>
+                      <p className="bill-meta-text mt-0.5 text-[10px] font-semibold tabular-nums text-slate-800">
                         Ph: {BUSINESS_INFO.phones[0].display} / {BUSINESS_INFO.phones[1].display}
                       </p>
                     </div>
 
-                    <div className="space-y-0.5 border-b border-dashed border-slate-400 py-2 text-[11px]">
+                    <div className="bill-meta-text space-y-0.5 border-b border-dashed border-slate-400 py-2 text-[11px]">
                       <div className="flex justify-between gap-2">
                         <span className="text-slate-500">Bill No:</span>
                         <span className="font-mono font-bold tabular-nums text-slate-950">
@@ -3323,7 +3329,7 @@ export function OnlineBillingPaymentsSection({
                       </div>
                     </div>
 
-                    <table className="mt-2 w-full border-collapse text-[11px]">
+                    <table className="bill-items-table mt-2 w-full border-collapse text-[11px]">
                       <thead>
                         <tr className="border-b border-dashed border-slate-400 text-left text-slate-600">
                           <th className="py-1 pr-1 font-bold">Item</th>
@@ -3357,7 +3363,7 @@ export function OnlineBillingPaymentsSection({
                       </tbody>
                     </table>
 
-                    <div className="mt-2 space-y-1 border-t border-dashed border-slate-400 pt-1.5 text-[11px]">
+                    <div className="bill-meta-text mt-2 space-y-1 border-t border-dashed border-slate-400 pt-1.5 text-[11px]">
                       {billingMath.totalDiscountOnBill > 0 && (
                         <div className="flex justify-between text-emerald-700">
                           <span>Discount / Credits</span>
@@ -3367,8 +3373,8 @@ export function OnlineBillingPaymentsSection({
                         </div>
                       )}
                       <div className="flex items-center justify-between border-y border-dashed border-slate-400 py-1.5">
-                        <span className="text-xs font-bold text-slate-950">NET TOTAL</span>
-                        <span className="font-display text-base font-bold tabular-nums text-slate-950">
+                        <span className="bill-meta-text text-xs font-bold text-slate-950">NET TOTAL</span>
+                        <span className="bill-net-total-val font-display text-base font-bold tabular-nums text-slate-950">
                           {billingMath.hasPricedItem
                             ? `₹${billingMath.netPayable.toFixed(2)}`
                             : 'As Quoted'}
@@ -3386,9 +3392,9 @@ export function OnlineBillingPaymentsSection({
                             src={activeBillQrSrc}
                             alt="Scan to Pay UPI QR code"
                             referrerPolicy="no-referrer"
-                            className="h-18 w-18 object-contain"
+                            className="bill-qr-img h-18 w-18 object-contain"
                           />
-                          <span className="mt-0.5 text-[9px] font-bold tracking-wide text-slate-900 uppercase">
+                          <span className="bill-micro-text mt-0.5 text-[9px] font-bold tracking-wide text-slate-900 uppercase">
                             Scan to Pay · UPI
                           </span>
                         </a>
@@ -3397,15 +3403,15 @@ export function OnlineBillingPaymentsSection({
                         src={STUDIO_STAMP_IMAGE}
                         alt="AM Design and Online Service Center Punalvasal official stamp"
                         referrerPolicy="no-referrer"
-                        className="h-24 w-24 object-contain mix-blend-multiply print:mix-blend-normal"
+                        className="bill-stamp-img h-24 w-24 object-contain mix-blend-multiply print:mix-blend-normal"
                       />
-                      <div className="mt-1.5 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
+                      <div className="bill-meta-text mt-1.5 w-40 border-t border-slate-500 pt-1 text-[11px] font-bold text-slate-900">
                         Authorized Signatory
                       </div>
-                      <p className="mt-1 text-[10px] font-bold text-slate-800">
+                      <p className="bill-meta-text mt-1 text-[10px] font-bold text-slate-800">
                         Thank you for choosing AM
                       </p>
-                      <p className="text-[10px] text-slate-500">
+                      <p className="bill-micro-text text-[10px] text-slate-500">
                         Email : {BUSINESS_INFO.email}
                       </p>
                     </div>
@@ -3413,23 +3419,23 @@ export function OnlineBillingPaymentsSection({
                 ) : (
                   /* Compact Proportional Executive A4 Invoice Layout */
                   <>
-                    <div className="border-b border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 px-4 py-3">
+                    <div className="bill-sheet-header border-b border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50/70 px-4 py-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex items-center gap-3">
                           <img
                             src={STUDIO_LOGO_IMAGE}
                             alt="AM Designs & Online Service Centre Logo"
                             referrerPolicy="no-referrer"
-                            className="h-13 w-13 shrink-0 object-contain bg-transparent"
+                            className="bill-logo-img h-13 w-13 shrink-0 object-contain bg-transparent"
                           />
                           <div>
-                            <h3 className="font-display text-base font-bold tracking-tight text-slate-950">
+                            <h3 className="bill-shop-title font-display text-base font-bold tracking-tight text-slate-950">
                               {BUSINESS_INFO.name}
                             </h3>
-                            <p className="text-[11px] font-medium text-slate-600">
+                            <p className="bill-meta-text text-[11px] font-medium text-slate-600">
                               {BUSINESS_INFO.location}
                             </p>
-                            <p className="text-[10px] font-semibold tabular-nums text-slate-700">
+                            <p className="bill-meta-text text-[10px] font-semibold tabular-nums text-slate-700">
                               Ph: {BUSINESS_INFO.phones[0].display} / {BUSINESS_INFO.phones[1].display}{' '}
                               · <span className="text-blue-800">Email : {BUSINESS_INFO.email}</span>
                             </p>
@@ -3437,15 +3443,15 @@ export function OnlineBillingPaymentsSection({
                         </div>
 
                         <div className="text-right">
-                          <p className="text-[10px] font-bold tracking-[0.16em] text-blue-700 uppercase">
+                          <p className="bill-micro-text text-[10px] font-bold tracking-[0.16em] text-blue-700 uppercase">
                             Service Invoice
                           </p>
-                          <p className="font-mono text-xs font-bold tabular-nums text-slate-950">
+                          <p className="bill-invoice-no font-mono text-xs font-bold tabular-nums text-slate-950">
                             {billNumber}
                           </p>
-                          <p className="text-[10px] tabular-nums text-slate-600">{billDateTime}</p>
+                          <p className="bill-meta-text text-[10px] tabular-nums text-slate-600">{billDateTime}</p>
                           <div
-                            className={`mt-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${getPaymentStatusBadgeClasses(
+                            className={`bill-micro-text mt-1 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${getPaymentStatusBadgeClasses(
                               paymentStatus
                             )}`}
                           >
@@ -3460,31 +3466,31 @@ export function OnlineBillingPaymentsSection({
                       </div>
                     </div>
 
-                    <div className="p-4 space-y-3">
+                    <div className="bill-sheet-body p-4 space-y-3">
                       {/* Customer & Payment Info Strip */}
-                      <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
+                      <div className="bill-meta-card grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
                         <div>
-                          <p className="text-[9px] font-bold tracking-wider text-slate-500 uppercase">
+                          <p className="bill-micro-text text-[9px] font-bold tracking-wider text-slate-500 uppercase">
                             Billed To
                           </p>
-                          <p className="font-display text-xs font-bold text-slate-950">
+                          <p className="bill-invoice-no font-display text-xs font-bold text-slate-950">
                             {customerName.trim() || 'Walk-in Customer'}
                           </p>
-                          <p className="text-[11px] tabular-nums text-slate-600">
+                          <p className="bill-meta-text text-[11px] tabular-nums text-slate-600">
                             Mobile: {normalizedCustomerPhone || 'Not provided'}
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="text-[9px] font-bold tracking-wider text-slate-500 uppercase">
+                          <p className="bill-micro-text text-[9px] font-bold tracking-wider text-slate-500 uppercase">
                             Payment Info
                           </p>
-                          <p className="text-xs font-semibold text-slate-900">{paymentMode}</p>
+                          <p className="bill-meta-text text-xs font-semibold text-slate-900">{paymentMode}</p>
                           {showBillUpiQr && (
-                            <p className="font-mono text-[10px] text-slate-600">
+                            <p className="bill-meta-text font-mono text-[10px] text-slate-600">
                               UPI: {STUDIO_UPI_ID}
                             </p>
                           )}
-                          <p className="text-[10px] text-slate-600 tabular-nums">
+                          <p className="bill-meta-text text-[10px] text-slate-600 tabular-nums">
                             Items: {billItems.length} · Qty:{' '}
                             {billItems.reduce((sum, item) => sum + item.qty, 0)}
                           </p>
@@ -3493,7 +3499,7 @@ export function OnlineBillingPaymentsSection({
 
                       {/* Itemized Service Table */}
                       <div className="overflow-hidden rounded-xl border border-slate-200">
-                        <table className="w-full border-collapse text-left text-[11px]">
+                        <table className="bill-items-table w-full border-collapse text-left text-[11px]">
                           <thead>
                             <tr className="bg-slate-900 text-white">
                               <th className="py-1.5 px-2.5 font-semibold">#</th>
@@ -3544,23 +3550,23 @@ export function OnlineBillingPaymentsSection({
                       </div>
 
                       {/* Remarks + Net Payable Box */}
-                      <div className="print-avoid-break grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
+                      <div className="bill-summary-section print-avoid-break grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
                         <div className="sm:col-span-6">
                           {billNotes.trim() ? (
-                            <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 text-[11px] text-slate-700">
-                              <span className="font-bold text-slate-500 uppercase text-[9px]">
+                            <div className="bill-meta-text rounded-lg border border-slate-200 bg-slate-50/80 p-2 text-[11px] text-slate-700">
+                              <span className="bill-micro-text font-bold text-slate-500 uppercase text-[9px]">
                                 Ref:{' '}
                               </span>
                               <span className="font-medium text-slate-900">{billNotes.trim()}</span>
                             </div>
                           ) : (
-                            <p className="text-[10px] leading-relaxed text-slate-500">
+                            <p className="bill-meta-text text-[10px] leading-relaxed text-slate-500">
                               Computer-generated receipt · {BUSINESS_INFO.name}, Punalvasal.
                             </p>
                           )}
                         </div>
 
-                        <div className="space-y-1 text-[11px] sm:col-span-6">
+                        <div className="bill-meta-text space-y-1 text-[11px] sm:col-span-6">
                           {billingMath.totalDiscountOnBill > 0 && (
                             <div className="flex justify-between px-1 text-emerald-700">
                               <span>Discount / Credits</span>
@@ -3577,16 +3583,16 @@ export function OnlineBillingPaymentsSection({
                               </span>
                             </div>
                           )}
-                          <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/80 px-3 py-2">
+                          <div className="bill-net-box flex items-center justify-between rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/80 px-3 py-2">
                             <div>
-                              <p className="text-[9px] font-bold tracking-wider text-blue-800 uppercase">
+                              <p className="bill-micro-text text-[9px] font-bold tracking-wider text-blue-800 uppercase">
                                 Net Payable
                               </p>
-                              <p className="text-[10px] font-semibold text-slate-600">
+                              <p className="bill-meta-text text-[10px] font-semibold text-slate-600">
                                 {paymentStatus}
                               </p>
                             </div>
-                            <span className="font-display text-xl font-bold tabular-nums text-blue-950">
+                            <span className="bill-net-total-val font-display text-xl font-bold tabular-nums text-blue-950">
                               {billingMath.hasPricedItem
                                 ? `₹${billingMath.netPayable.toFixed(2)}`
                                 : 'As Quoted'}
@@ -3596,7 +3602,7 @@ export function OnlineBillingPaymentsSection({
                       </div>
 
                       {/* Footer: Conditional UPI QR + Thank you for choosing AM + Enlarged Official Stamp & Signature */}
-                      <div className="print-avoid-break flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3 text-[11px] text-slate-600">
+                      <div className="bill-footer-section print-avoid-break flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3 text-[11px] text-slate-600">
                         <div className="flex items-end gap-3">
                           {showBillUpiQr && (
                             <a
@@ -3612,21 +3618,21 @@ export function OnlineBillingPaymentsSection({
                                 src={activeBillQrSrc}
                                 alt="Scan to Pay UPI QR code"
                                 referrerPolicy="no-referrer"
-                                className="h-18 w-18 object-contain"
+                                className="bill-qr-img h-18 w-18 object-contain"
                               />
-                              <span className="mt-0.5 text-[9px] font-bold tracking-wide text-blue-900 uppercase">
+                              <span className="bill-micro-text mt-0.5 text-[9px] font-bold tracking-wide text-blue-900 uppercase">
                                 Scan &amp; Pay UPI
                               </span>
                             </a>
                           )}
                           <div className="pb-0.5">
-                            <p className="font-display text-xs font-bold text-slate-900">
+                            <p className="bill-meta-text font-display text-xs font-bold text-slate-900">
                               Thank you for choosing AM
                             </p>
-                            <p className="mt-0.5 text-[10px] text-slate-600">
+                            <p className="bill-meta-text mt-0.5 text-[10px] text-slate-600">
                               Punalvasal, Thanjavur · Mon–Sat 9:00 AM – 8:30 PM
                             </p>
-                            <p className="mt-0.5 text-[10px] font-medium text-slate-700 tabular-nums">
+                            <p className="bill-meta-text mt-0.5 text-[10px] font-medium text-slate-700 tabular-nums">
                               Support: {BUSINESS_INFO.phones[0].display} · Email :{' '}
                               {BUSINESS_INFO.email}
                             </p>
@@ -3638,13 +3644,13 @@ export function OnlineBillingPaymentsSection({
                             src={STUDIO_STAMP_IMAGE}
                             alt="AM Design and Online Service Center Punalvasal official stamp"
                             referrerPolicy="no-referrer"
-                            className="mb-1.5 h-28 w-28 object-contain mix-blend-multiply print:mix-blend-normal"
+                            className="bill-stamp-img mb-1.5 h-28 w-28 object-contain mix-blend-multiply print:mix-blend-normal"
                           />
-                          <div className="mb-1 w-44 border-b-2 border-slate-500" />
-                          <p className="text-[11px] font-extrabold text-slate-900">
+                          <div className="bill-sig-line mb-1 w-44 border-b-2 border-slate-500" />
+                          <p className="bill-meta-text text-[11px] font-extrabold text-slate-900">
                             Authorized Signatory
                           </p>
-                          <p className="text-[9px] font-medium text-slate-600">
+                          <p className="bill-micro-text text-[9px] font-medium text-slate-600">
                             For {BUSINESS_INFO.name}
                           </p>
                         </div>
